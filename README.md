@@ -14,9 +14,11 @@ The prebuilt extension is at the repository root. No build or changes to Lumiver
 
 ## Install locally
 
+[Download the tested installation ZIP](https://github.com/karlosfes/game-manager-lumiverse/raw/refs/heads/main/downloads/Game-Manager-Lumiverse.zip) while signed in to GitHub.
+
 1. Locate the Lumiverse server's data folder. The default is `data` under its working directory. If you set `DATA_DIR` or use a container, use that configured folder or mounted data volume.
 2. Choose one of the following downloads and check the resulting path against the tree below.
-   - **Game-Manager-Lumiverse.zip** from the release assets contains the complete directory structure. Extract it into the **extensions** subfolder. This tested local build has automatic Git updates disabled.
+   - **Game-Manager-Lumiverse.zip** from [downloads/](downloads/) contains the complete directory structure. Extract it into the **extensions** subfolder. This tested local build has automatic Git updates disabled.
    - **Code → Download ZIP** on GitHub contains the repository files. Create `extensions/game_manager/repo/` and copy the contents of the extracted `game-manager-lumiverse-main` folder into it. For updates, replace the files manually or use the Git installation above.
 
    ```text
