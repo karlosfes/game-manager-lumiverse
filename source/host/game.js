@@ -1,0 +1,163 @@
+// UI and rules run together in the host-selected main document.
+import { forTurn } from "./turns.js";
+import { bindSaves } from "./saveUI.js";
+import template from "../index.html";
+import { bind, updateContext, snapshot, extension_settings } from "./context.js";
+import { loadSettings, initSettingsListeners } from "../settings/settingsManager.js";
+import { stateManager } from "../core/stateManager.js";
+import { gmSettings } from "../core/features.js";
+import { noteChat, restoreLastDeleted, restoreSwipeState } from "../core/snapshots.js";
+import { mainPanel } from "../ui/mainPanel.js";
+import { bubbleButton } from "../ui/bubbleButton.js";
+import { hotbar } from "../ui/hotbar.js";
+import { settingsUI } from "../ui/settingsUI.js";
+import { notifications } from "../ui/notifications.js";
+import { handlePreTurn } from "../core/triggerWatcher.js";
+import { handlePostTurn } from "../inject/postTurn.js";
+import { initBondLines, bondLines } from "../inject/bondLine.js";
+import { initQuickBattle, takeQuickReply, recordQuickReply } from "../inject/quickBattle.js";
+import { initRouterHeat } from "../inject/routerHeat.js";
+import { initAttachmentRestore, cleanupAttachments, restore } from "../util/messageDom.js";
+import { buildLowPriority, consumeHigh } from "../core/injection.js";
+import { composerAnchor } from "./composer.js";
+
+export async function start(host) {
+    const st = bind(host);
+    const root = $("#gm_host").html(template);
+    const panel = $("#gm_settings_block");
+    const shell = $('<section id="gm_settings_shell" role="dialog" aria-label="Game Manager settings">').hide();
+    const close = $('<button type="button" class="gm_close_settings" aria-label="Close settings">×</button>');
+    root.append(shell.append(close, panel));
+    close.on("click", () => shell.hide());
+    panel.find(".inline-drawer > .inline-drawer-toggle").on("click", function () {
+        $(this).parent().toggleClass("gm_expanded");
+    });
+    panel.children(".inline-drawer").addClass("gm_expanded");
+    function settings() {
+        settingsUI.populateProfiles();
+        shell.show();
+        close.trigger("focus");
+    }
+    $("#gm_settings_open").on("click", settings);
+    await loadSettings();
+    initSettingsListeners();
+    settingsUI.init();
+    bindSaves(host);
+    settingsUI.populateProfiles();
+    notifications.init();
+    mainPanel.init();
+    bubbleButton.init();
+    hotbar.init();
+    initBondLines();
+    initQuickBattle();
+    initRouterHeat();
+    initAttachmentRestore();
+    noteChat();
+
+    const settingsData = extension_settings.GameManager;
+    const power = () => {
+        $("#gm_toggle").toggleClass("gm_on", !!settingsData.enabled);
+        $("#gm_off_notice").toggle(!settingsData.enabled);
+        mainPanel._refreshPowerButton();
+    };
+    $("#gm_window_header").after($('<button id="gm_off_notice" type="button">Tracking is off · Review profiles and enable</button>').on("click", settings));
+    $("#gm_setting_enabled").on("change", power);
+    power();
+    let anchor;
+    const position = () => {
+        const next = composerAnchor();
+        if (anchor === next) return;
+        anchor = next;
+        hotbar._resizeObserver.disconnect();
+        if (anchor) hotbar._resizeObserver.observe(anchor);
+        hotbar._position();
+    };
+    const observer = new MutationObserver(position);
+    observer.observe(document.body, { childList: true, subtree: true });
+    position();
+
+    async function refresh(personaId, type) {
+        const next = await st.call("scene", { personaId });
+        if (!host.alive()) throw new Error("Chat closed");
+        next.chat = forTurn(next.chat, type);
+        const ids = new Set(next.chat.map(m => m.id));
+        const removed = st.chat.some(m => !ids.has(m.id));
+        updateContext(next);
+        if (removed) {
+            restoreLastDeleted();
+            st.saveChat();
+        }
+        noteChat();
+        restore();
+    }
+
+    return {
+        snapshot, settings, toggle: () => mainPanel.toggle(),
+        connection(id) { st.connectionId = id || st.profiles.find(p => p.is_default)?.id || ""; },
+        profiles(profiles) { st.profiles = profiles; settingsUI.populateProfiles(); },
+        async prepare(req) {
+            if (!settingsData.enabled) return {};
+            if (!req.dryRun) {
+                await refresh(req.personaId, req.generationType);
+                st.connectionId = req.connectionId || st.connectionId;
+                const last = st.chat.at(-1);
+                if (req.generationType !== "normal" || last?.is_user) {
+                    await handlePreTurn(req.generationType);
+                }
+            }
+            const party = gmSettings().feature_wi_ordering ? stateManager.getCharacters()
+                .filter(c => c.name && c.state?.mode !== "dead")
+                .map(({ name, aliases }) => ({ name, aliases })) : [];
+            return {
+                party, lastId: st.chat.at(-1)?.id, bonds: bondLines(),
+                quick: req.dryRun ? null : takeQuickReply(req.generationType),
+                low: buildLowPriority(), high: req.dryRun ? "" : consumeHigh()
+            };
+        },
+        async post(event) {
+            if (!settingsData.enabled) return;
+            await refresh();
+            const i = st.chat.findIndex(m => m.id === event.messageId);
+            if (i < 0 || i !== st.chat.length - 1 || st.chat[i].is_system) return;
+            await handlePostTurn(i);
+            restore();
+        },
+        quick(event) {
+            const { id, text, round } = event;
+            if (!st.chat.some(m => m.id === id)) {
+                recordQuickReply({ id, name: st.name2, is_user: false, swipe_id: 0, mes: text }, round);
+                noteChat();
+            }
+            restore();
+        },
+        async reconcile(event) {
+            if (event.type === "MESSAGE_SWIPED" && event.action === "deleted") {
+                const i = st.chat.findIndex(m => m.id === event.messageId || m.id === event.message?.id);
+                const versions = st.chatMetadata.game_manager.snapshots?.[i]?.versions;
+                for (const record of [versions, st.chat[i]?.gm_bond, st.chat[i]?.gm_log]) {
+                    if (!record) continue;
+                    for (const key of Object.keys(record).map(Number).sort((a,b) => a-b)) {
+                        if (key > event.swipeId) record[key-1] = record[key];
+                        if (key >= event.swipeId) delete record[key];
+                    }
+                }
+                st.saveChat();
+            }
+            await refresh();
+            if (event.type === "MESSAGE_SWIPED" && ["deleted", "navigated"].includes(event.action)) {
+                const i = st.chat.findIndex(m => m.id === (event.messageId || event.message?.id));
+                if (i >= 0 && !st.chat[i].is_user) restoreSwipeState(i, st.chat[i].swipe_id);
+            }
+        },
+        destroy() {
+            observer.disconnect();
+            mainPanel._resizeObserver?.disconnect();
+            hotbar._resizeObserver?.disconnect();
+            cleanupAttachments();
+            for (const obj of [document, window, window.visualViewport]) {
+                if (obj) $(obj).off(".gmtools .gmbubble .gmbdrag .gmdrag .gmclamp .gmhotbar .gm_prompt .gm_confirm .gm_pop");
+            }
+            root.empty();
+        }
+    };
+}
