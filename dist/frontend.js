@@ -6384,6 +6384,15 @@ var require_jquery = __commonJS({
   }
 });
 
+// host/requestId.js
+function requestId(ctx) {
+  if ((ctx.host?.capabilities?.["frontend-uuid-v1"] ?? 0) >= 1 && typeof ctx.uuid?.v4 === "function") {
+    return ctx.uuid.v4();
+  }
+  const words = globalThis.crypto.getRandomValues(new Uint32Array(4));
+  return Array.from(words, (word) => word.toString(16).padStart(8, "0")).join("");
+}
+
 // frontend.js
 var import_jquery = __toESM(require_jquery(), 1);
 
@@ -32688,7 +32697,7 @@ function setup(ctx) {
   const configure = ctx.ui.registerInputBarAction({ id: "gm_settings", label: "Game Manager settings" });
   let current, closing = false, switching = Promise.resolve();
   function rpc(chatId, method, data, onChunk) {
-    const id = crypto.randomUUID();
+    const id = requestId(ctx);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         requests.delete(id);

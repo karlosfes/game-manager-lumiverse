@@ -1,3 +1,4 @@
+import { requestId } from "./host/requestId.js";
 import jq from "jquery";
 import { createGame } from "game-factory";
 import css from "game-styles";
@@ -32,7 +33,7 @@ export function setup(ctx) {
     let current, closing = false, switching = Promise.resolve();
 
     function rpc(chatId, method, data, onChunk) {
-        const id = crypto.randomUUID();
+        const id = requestId(ctx);
         return new Promise((resolve, reject) => {
             const timer = setTimeout(() => {
                 requests.delete(id);

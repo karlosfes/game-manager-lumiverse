@@ -1,15 +1,21 @@
 # Game Manager for Lumiverse
 
-A Spindle extension for Lumiverse 1.2.5. Run a campaign in a chat with a party, roster, inventory, shared resources, progression, skill trees, bonds, a world clock and contests. You can edit sheets by hand or have a model set up and track the game.
+A Spindle extension for Lumiverse 1.2.5 and 1.3.0 staging. Run a campaign in a chat with a party, roster, inventory, shared resources, progression, skill trees, bonds, a world clock and contests. You can edit sheets by hand or have a model set up and track the game.
 
 **Automatic tracking starts off.** The setup wizard and other manual generation buttons make model calls when you use them. With tracking on, one story reply can trigger several additional requests. Review **Profiles** and your provider's pricing before enabling it.
+
+## Version 0.1.1
+
+This release fixes the blocked frontend UUID error during Spindle installation. The frontend uses Lumiverse’s UUID helper when available. Older hosts use browser random values that work over plain HTTP on a LAN. No new permissions or save migration are required.
+
+If 0.1.0 failed to install, retry from the `main` branch. If it is already listed, update the existing Git installation and reload the browser tab.
 
 ## Install from GitHub
 
 The prebuilt extension is at the repository root. No build or changes to Lumiverse core are needed.
 
 1. If this repository is private, the Lumiverse server needs authenticated Git read access. If you only have access in your browser, use the local installation below.
-2. As the server owner, open **Spindle → Extensions → Add Extension → Install from Source**. Enter `https://github.com/karlosfes/game-manager-lumiverse` and select `main`.
+2. As the server owner, open **Spindle → Extensions → Add Extension → Install from Source**. Enter `https://github.com/karlosfes/game-manager-lumiverse.git` and select `main`.
 3. Review and grant the requested permissions, enable **Game Manager**, and reload your browser tab.
 
 ## Install locally
