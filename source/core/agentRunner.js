@@ -6,9 +6,8 @@
 //
 // All calls use isolated Lumiverse connection requests.
 
-import { extension_settings, getContext } from "../host/context.js";
-import { substituteParams } from "../host/context.js";
-import { extensionName, CHARACTER_STATES } from "./constants.js";
+import { getContext, substituteParams } from "../host/context.js";
+import { CHARACTER_STATES } from "./constants.js";
 import { gmSettings, containerEnabled } from "./features.js";
 import { logDebug } from "./debug.js";
 import { presentRoster } from "./rosterRotation.js";
@@ -25,7 +24,7 @@ import { sheetXml, sharedXml, customXml, xmlEl } from "./sheetXml.js";
 import { valueGuidelines } from "./valueGuidelines.js";
 import { getLastInjections, hadCombatThisTurn } from "./injection.js";
 import { captureSnapshot, captureSwipeState } from "./snapshots.js";
-import { sendRequestViaProfile, resolveConnectionProfile } from "../util/connectionService.js";
+import { generateFor } from "../util/connectionService.js";
 
 import { buildDeepContext } from "../util/loreContext.js";
 import { scenarioBriefBlock } from "./scenarioBrief.js";
@@ -495,7 +494,14 @@ export async function runAgentPass(reason = "manual", mesId = null) {
             { role: "user", content: buildUserPrompt(exchange, history, present, contest) },
         ];
 
-        const reply = await sendRequestViaProfile(resolveConnectionProfile(st, s.connection_profile), messages);
+        const reply = await generateFor(reason === "manual" ? "manual" : "tracker", messages, { parts: {
+            resources: true, attributes: true, traits: true, transfers: true, renames: true, knockout: true, threads: true,
+            inventory: containerEnabled("inventory"), useSkills: containerEnabled("skills"),
+            custom: containerEnabled("custom"), statuses: containerEnabled("statuses"),
+            warnings: s.feature_warnings, progression: progression.isEnabled(), death: s.feature_death !== false,
+            enemies: s.feature_enemies, rotation: s.feature_roster_rotation, bonds: bondsOn(),
+            clock: chronoOn(), heat: routerHeatOn(), recruits: s.feature_character_creator && s.feature_spawn_review
+        } });
         const blocks = parseToolBlocks(reply || "");
         // DIAG: block-level parse summary + raw reply, so a small model's
         // output can be diffed against what actually reached the appliers.

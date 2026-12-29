@@ -112,6 +112,8 @@ class MainPanel {
         $("#gm_btn_power").on("click", () => this.toggleEnabled());
         $("#gm_btn_mode").on("click", () => openChatModeDialog());
         $("#gm_btn_rerun").on("click", async () => {
+            const s = gmSettings();
+            if (!s.enabled || !s.auto_update) return gmNotify("Enable Game Manager and automatic updates to rerun tracking.", "info");
             gmNotify("Running agent pass...", "info");
             const applied = await manualRun();
             gmNotify(applied ? `Agent pass applied ${applied} change(s).` : "Agent pass: no changes.", "success");
@@ -140,10 +142,10 @@ class MainPanel {
 
     // ---------- background opacity ----------
     // Tints the window with the theme's blur tint color at the user-chosen
-    // alpha, so transparency follows the current ST theme.
+    // alpha, scoped to the extension panel.
     applyBackgroundOpacity() {
         const pct = Number(extension_settings[extensionName].window_opacity ?? 95) / 100;
-        const raw = (getComputedStyle(document.documentElement)
+        const raw = (getComputedStyle(this.root[0])
             .getPropertyValue("--SmartThemeBlurTintColor") || "").trim()
             || "rgba(23, 23, 28, 0.97)";
         const [r, g, b] = this._parseColor(raw);
@@ -185,6 +187,8 @@ class MainPanel {
     }
 
     _clampIntoViewport() {
+        // Full-screen CSS handles portrait layouts. Preserve the desktop coordinates.
+        if (window.matchMedia("(max-width: 768px), (orientation: portrait)").matches) return;
         const w = this.root.outerWidth() || 400;
         const h = this.root.outerHeight() || 300;
         let x = parseFloat(this.root.css("left")) || 0;
@@ -1302,9 +1306,9 @@ class MainPanel {
                 $("<i>").addClass("fa-solid fa-hammer"), $("<span>").text(" Auto Build"));
             buildBtn.on("click", async () => {
                 buildBtn.addClass("disabled gm_busy").find("span").text(" Building...");
-                const proposal = await generateCharacterProposal({ name: char.name, details: char.buildNote || "", useCard: !!char.template_link });
+                const proposal = await generateCharacterProposal({ feature: "buildSheet", name: char.name, details: char.buildNote || "", useCard: !!char.template_link });
                 if (!proposal) {
-                    gmNotify("Character generation failed — check the connection profile.", "error");
+                    gmNotify("Character generation failed — check Models by feature in settings.", "error");
                     buildBtn.removeClass("disabled gm_busy").find("span").text(" Auto Build");
                     return;
                 }

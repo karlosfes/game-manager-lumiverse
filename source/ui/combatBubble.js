@@ -1,4 +1,4 @@
-import { composerAnchor, composerInput, commitDraft } from "../host/composer.js";
+import { composerAnchor } from "../host/composer.js";
 // Combat bubble — side-by-side visual feedback for Combat Mode (Text).
 // One bubble floats centered above the chat input bar (same spot as the dice
 // bubble); each clash group renders as a card with the two sides facing each

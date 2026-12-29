@@ -29,21 +29,24 @@ export async function start(host) {
     const close = $('<button type="button" class="gm_close_settings" aria-label="Close settings">×</button>');
     root.append(shell.append(close, panel));
     close.on("click", () => shell.hide());
-    panel.find(".inline-drawer > .inline-drawer-toggle").on("click", function () {
-        $(this).parent().toggleClass("gm_expanded");
-    });
-    panel.children(".inline-drawer").addClass("gm_expanded");
+    panel.find(".inline-drawer > .inline-drawer-toggle").attr({role:"button", tabindex:0, "aria-expanded":"false"})
+        .on("click", function () {
+            const drawer = $(this).parent().toggleClass("gm_expanded");
+            $(this).attr("aria-expanded", String(drawer.hasClass("gm_expanded")));
+        }).on("keydown", function(e) {
+            if (["Enter"," "].includes(e.key)) { e.preventDefault(); $(this).trigger("click"); }
+        });
+    panel.children(".inline-drawer").addClass("gm_expanded").children(".inline-drawer-toggle").attr("aria-expanded","true");
     function settings() {
-        settingsUI.populateProfiles();
         shell.show();
         close.trigger("focus");
     }
     $("#gm_settings_open").on("click", settings);
+    $("#gm_choose_models").on("click", host.showModels);
     await loadSettings();
     initSettingsListeners();
     settingsUI.init();
     bindSaves(host);
-    settingsUI.populateProfiles();
     notifications.init();
     mainPanel.init();
     bubbleButton.init();
@@ -60,7 +63,7 @@ export async function start(host) {
         $("#gm_off_notice").toggle(!settingsData.enabled);
         mainPanel._refreshPowerButton();
     };
-    $("#gm_window_header").after($('<button id="gm_off_notice" type="button">Tracking is off · Review profiles and enable</button>').on("click", settings));
+    $("#gm_window_header").after($('<button id="gm_off_notice" type="button">Tracking is off · Choose models and enable</button>').on("click", settings));
     $("#gm_setting_enabled").on("change", power);
     power();
     let anchor;
@@ -93,16 +96,15 @@ export async function start(host) {
 
     return {
         snapshot, settings, toggle: () => mainPanel.toggle(),
-        connection(id) { st.connectionId = id || st.profiles.find(p => p.is_default)?.id || ""; },
-        profiles(profiles) { st.profiles = profiles; settingsUI.populateProfiles(); },
         async prepare(req) {
             if (!settingsData.enabled) return {};
             if (!req.dryRun) {
                 await refresh(req.personaId, req.generationType);
-                st.connectionId = req.connectionId || st.connectionId;
                 const last = st.chat.at(-1);
                 if (req.generationType !== "normal" || last?.is_user) {
-                    await handlePreTurn(req.generationType);
+                    st.turnConnection = req.connectionId;
+                    try { await handlePreTurn(req.generationType); }
+                    finally { st.turnConnection = null; }
                 }
             }
             const party = gmSettings().feature_wi_ordering ? stateManager.getCharacters()
@@ -133,6 +135,9 @@ export async function start(host) {
         async reconcile(event) {
             if (event.type === "MESSAGE_SWIPED" && event.action === "deleted") {
                 const i = st.chat.findIndex(m => m.id === event.messageId || m.id === event.message?.id);
+                const quick = st.chat[i]?.gm_quick;
+                if (quick && quick.swipe === event.swipeId) delete st.chat[i].gm_quick;
+                else if (quick && quick.swipe > event.swipeId) quick.swipe--;
                 const versions = st.chatMetadata.game_manager.snapshots?.[i]?.versions;
                 for (const record of [versions, st.chat[i]?.gm_bond, st.chat[i]?.gm_log]) {
                     if (!record) continue;
@@ -151,6 +156,7 @@ export async function start(host) {
         },
         destroy() {
             observer.disconnect();
+            clearTimeout(mainPanel._resizeTimer);
             mainPanel._resizeObserver?.disconnect();
             hotbar._resizeObserver?.disconnect();
             cleanupAttachments();

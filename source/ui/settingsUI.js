@@ -5,60 +5,7 @@ import { gmNotify, logDebug } from "../core/debug.js";
 import { CONTAINER_TYPES, GM_SCHEMA, defaultEntry } from "../core/schemas.js";
 import { stateManager } from "../core/stateManager.js";
 import { fadeOutRemove } from "../util/fx.js";
-import { getConnectionProfiles } from "../util/connectionService.js";
 import { confirmAction } from "./confirmModal.js";
-
-// ---------- connection profile drawers ----------
-// Declarative registry: adding a new profile dropdown to the Advanced panel is
-// one entry here — the drawer DOM, change handler and summary label are all
-// generated from it (see buildProfileDrawer / populateProfiles).
-//   select:    DOM id of the generated <select>
-//   setting:   extension_settings key persisted on change
-//   key:       short slug used for the summary label element id
-//   emptyText: label of the "" option (the "Same as ..." fallback)
-//   warning:   when true, an empty selection triggers the red setup warning
-//   divider:   when true, renders a horizontal rule BEFORE this drawer
-const PROFILE_DRAWERS = [
-    {
-        select: "gm_profile_select", setting: "connection_profile", key: "agentic",
-        label: "Agentic profile", icon: "fa-robot",
-        tooltip: "Connection profile used by the agentic pass (post-pass tracker / state updates)",
-        emptyText: "Same as Current", warning: true,
-    },
-    {
-        select: "gm_premaster_profile_select", setting: "premaster_profile", key: "premaster",
-        label: "Pre-master profile", icon: "fa-dice",
-        tooltip: "Connection profile used by the pre-master engines (dice rolls, transactions)",
-        emptyText: "Same as Agentic",
-    },
-    {
-        select: "gm_wizard_profile_select", setting: "wizard_profile", key: "wizard",
-        label: "Scenario Build Wizard profile", icon: "fa-wand-magic-sparkles",
-        tooltip: "Connection profile used by the Scenario Build Wizard",
-        emptyText: "Same as Pre-master",
-    },
-    // divider: renders a horizontal rule BEFORE this drawer (separates the
-    // wizard/combat profile group from the engine call profiles).
-    {
-        divider: true,
-        select: "gm_dice_profile_select", setting: "dice_profile", key: "dice",
-        label: "Dice Rolls profile", icon: "fa-dice-d20",
-        tooltip: "Connection profile used for chance calculations (dice engine + clash resolver)",
-        emptyText: "Same as Pre-master",
-    },
-    {
-        select: "gm_enemy_profile_select", setting: "enemy_creation_profile", key: "enemy",
-        label: "Enemy Creation profile", icon: "fa-skull",
-        tooltip: "Connection profile used to auto-generate enemy sheets from the spawn-review popup",
-        emptyText: "Same as Wizard",
-    },
-    {
-        select: "gm_combat_profile_select", setting: "combat_profile", key: "combat",
-        label: "Ally & Enemy AI profile", icon: "fa-shield-halved",
-        tooltip: "Connection profile used to decide the character actions (ally/enemy actions)",
-        emptyText: "Same as Pre-master",
-    },
-];
 
 export const settingsUI = {
     init() {
@@ -71,31 +18,6 @@ export const settingsUI = {
         $("#gm_preset_load").on("click", () => this.loadPreset());
         $("#gm_preset_delete").on("click", () => this.deletePreset());
 
-        // Connection profiles — populated ONCE at startup, exactly like the
-        // Recast reference (populateConnectionDropdown is only called when the
-        // UI element is created). The selects are NEVER touched during user
-        // interaction: rebuilding or re-valuing options while the native
-        // dropdown picker is open glitches the selection out. Delayed
-        // refreshes only exist to catch the Connection Manager extension
-        // loading after us — at that point no picker can be open.
-        this.populateProfiles();
-
-
-        // Profile drawers — generated from the registry so new profiles are a
-        // one-entry addition. Header click expands/collapses (delegated).
-        for (const def of PROFILE_DRAWERS) {
-            // Optional divider BEFORE a drawer (groups related profiles).
-            if (def.divider) $("#gm_profile_drawers").append($("<div>").addClass("gm_profile_divider"));
-            $("#gm_profile_drawers").append(this.buildProfileDrawer(def));
-            $(`#${def.select}`).on("change", () => {
-                extension_settings[extensionName][def.setting] = $(`#${def.select}`).val();
-                saveSettingsDebounced();
-                this.updateProfileSummaries();
-            });
-        }
-        $("#gm_profile_drawers").on("click", ".gm_drawer_header", function () {
-            $(this).closest(".gm_drawer").toggleClass("open");
-        });
         // Custom instructions popup (pre-pass / post-pass standing notes).
         // Category drawers (LLM, Features, ...) are plain inline-drawers,
         // toggled by the Game Manager settings shell.
@@ -121,25 +43,30 @@ export const settingsUI = {
         // Lorebook control — book filter for the deep context injection.
         s.deep_context_outlet_mode = s.deep_context_outlet_mode || "blacklist";
         s.deep_context_outlet_list = s.deep_context_outlet_list || "";
+        const filterBy = $("<select>").attr("aria-label", "Filter by").append(
+            $("<option>").val("outlet").text("Named outlets"),
+            $("<option>").val("book").text("World books"),
+        ).val(s.deep_context_filter_by);
         const outletMode = $("<select>").append(
             $("<option>").val("blacklist").text("Blacklist (inject all except listed)"),
             $("<option>").val("whitelist").text("Whitelist (inject only listed)"),
             $("<option>").val("off").text("Off (no lorebooks / world books)"),
         ).val(s.deep_context_outlet_mode);
         const outletList = $("<input>").attr("type", "text")
-            .attr("placeholder", "e.g. shops, quests, npcs — comma-separated world book names")
+            .attr("placeholder", "e.g. shops, quests, npcs — comma-separated names")
             .val(s.deep_context_outlet_list);
         // Show all to Wizard — wizard calls bypass the book filter entirely.
         s.deep_context_wizard_show_all = !!s.deep_context_wizard_show_all;
         const wizardAll = $("<label>").addClass("gm_modal_toggle").append(
             $("<input>").attr("type", "checkbox").prop("checked", !!s.deep_context_wizard_show_all),
-            $("<span>").text("Show all to Wizard (scenario / character / enemy generation skips the book filter)"),
+            $("<span>").text("Show all to Wizard (scenario / character / enemy generation skips the filter)"),
         );
 
         const close = () => fadeOutRemove(overlay);
         const save = () => {
             s.custom_instructions.pre = String(preArea.val() || "");
             s.custom_instructions.post = String(postArea.val() || "");
+            s.deep_context_filter_by = filterBy.val();
             s.deep_context_outlet_mode = String(outletMode.val() || "blacklist");
             s.deep_context_outlet_list = String(outletList.val() || "").trim();
             s.deep_context_wizard_show_all = wizardAll.find("input").prop("checked");
@@ -156,9 +83,10 @@ export const settingsUI = {
             $("<label>").text("Post-pass (tracker)"),
             postArea,
             $("<label>").text("Deep context world books"),
+            filterBy,
             outletMode,
             outletList,
-            $("<div>").addClass("gm_modal_hint").text("Filter activated lore by world book name. Blacklist excludes the listed books. Whitelist includes only the listed books. Off skips all books."),
+            $("<div>").addClass("gm_modal_hint").text("Filter by outlet or book name. Outlet filtering keeps ordinary lore. Off skips all lore."),
             wizardAll,
             $("<div>").addClass("gm_modal_actions").append(
                 $("<div>").addClass("menu_button").text("Cancel").on("click", close),
@@ -167,56 +95,6 @@ export const settingsUI = {
         );
         overlay.append(dialog).appendTo("#gm_host");
         overlay.on("mousedown", e => { if (e.target === overlay[0]) close(); });
-    },
-
-    // ---------- connection profiles ----------
-    // Same pattern as the Recast reference's populateConnectionDropdown():
-    // rebuild the options and select the stored value. Only ever called at
-    // startup / delayed startup refreshes — NEVER during user interaction,
-    // because touching the options while the native dropdown picker is open
-    // glitches the selection out.
-    // Builds one minimalistic drawer (tooltip header + select) for a registry entry.
-    buildProfileDrawer(def) {
-        const sel = $("<select>").attr("id", def.select);
-        return $("<div>").addClass("gm_drawer").append(
-            $("<div>").addClass("gm_drawer_header").attr("title", def.tooltip).append(
-                $("<i>").addClass(`fa-solid ${def.icon}`),
-                $("<span>").addClass("gm_drawer_title").text(def.label),
-                $("<span>").addClass("gm_drawer_value").attr("id", `gm_profile_value_${def.key}`),
-                $("<i>").addClass("fa-solid fa-chevron-down gm_drawer_chevron"),
-            ),
-            $("<div>").addClass("gm_drawer_content").append(
-                $("<div>").addClass("gm_drawer_inner").append(
-                    $("<div>").addClass("gm_preset_row").append(sel),
-                ),
-            ),
-        );
-    },
-
-    populateProfiles() {
-        const s = this._settings();
-        const profiles = getConnectionProfiles();
-        for (const def of PROFILE_DRAWERS) {
-            const sel = $(`#${def.select}`).empty();
-            sel.append($("<option>").val("").text(def.emptyText));
-            for (const p of profiles) sel.append($("<option>").val(p.id).text(p.name));
-            if (!profiles.length) {
-                sel.append($("<option>").val("").text("— no Lumiverse connections —").prop("disabled", true));
-            }
-            sel.val(profiles.some(p => p.id === s[def.setting]) ? s[def.setting] : "");
-        }
-        this.updateProfileSummaries();
-        logDebug("connection profiles populated:", profiles.map(p => p.name));
-    },
-
-    // Drawer summary labels + the setup warning (no profiles at all, or any
-    // warning-marked drawer left on its "Same as ..." fallback).
-    updateProfileSummaries() {
-        for (const def of PROFILE_DRAWERS) {
-            $(`#gm_profile_value_${def.key}`).text($(`#${def.select}`).find("option:selected").text());
-        }
-        const anyFallback = PROFILE_DRAWERS.some(d => d.warning && !$(`#${d.select}`).val());
-        $("#gm_no_profile_warning").toggle(!getConnectionProfiles().length || anyFallback);
     },
 
     _settings() {

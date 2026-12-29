@@ -1,4 +1,4 @@
-import { composerAnchor, composerInput, commitDraft } from "../host/composer.js";
+import { composerAnchor } from "../host/composer.js";
 // Status bubble — live feedback for the pre-turn pipeline.
 // The story generation waits for the pre-pass LLM, during which the UI looks
 // frozen; this bubble floats above the input bar and narrates every stage

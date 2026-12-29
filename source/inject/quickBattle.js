@@ -143,6 +143,12 @@ function renderButton() {
 
 export function initQuickBattle() {
     registerAttachmentRestorer((mesEl, msg) => {
+        // Lumiverse virtualizes neighboring rows. Check the stored action
+        // and reply instead of assuming both are mounted next to each other.
+        if (msg?.is_user && msg.gm_contest?.cards) {
+            const next = getContext().chat[Number(mesEl.getAttribute("mesid")) + 1];
+            mesEl.classList.toggle("gm_quick_prev", isQuickReplyShowing(next));
+        } else mesEl.classList.remove("gm_quick_prev");
         if (!msg?.gm_quick && !mesEl.querySelector(".gm_quick_reply")) return;
         renderQuickReply(mesEl, msg);
     });

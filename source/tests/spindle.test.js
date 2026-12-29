@@ -1,3 +1,4 @@
+import { MODELS } from "../host/models.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -28,6 +29,7 @@ function fixture() {
             move:async (p,q,u)=>{ f.files.set(u+q,f.files.get(u+p)); f.files.delete(u+p); }
         }
     };
+    f.host = spindle;
     runInNewContext(code,{spindle,crypto:webcrypto,setTimeout:(...args)=>setTimeout(...args).unref(),clearTimeout});
     f.turn = async (result,extra={}) => {
         const pending = f.prepare({...ctx,...extra});
@@ -103,4 +105,77 @@ test("concurrent saves reject stale versions and check chat ownership", async ()
     await f.receive(req,"stranger","tab");
     assert.match(f.sent.at(-1).msg.error,/unavailable/);
     assert.equal(f.files.size,1);
+});
+
+test("per-user model configuration reaches quiet and streaming generation for each feature", async () => {
+    const f = fixture(), seen = [];
+    let rows = [...MODELS.keys()].map(key => ({id:"id-"+key, name:key, model:key, api_key:"private"}));
+    f.host.connections = {list:async uid => uid==="user" ? rows : []};
+    f.host.generate = {
+        quiet:async input => { seen.push(input); return {content:"ok"}; },
+        quietStream:async function*(input) {seen.push(input); yield {type:"token",token:"ok"};}
+    };
+    async function rpc(method, data={}, user="user") {
+        await f.receive({method,id:"test",...data},user,"tab");
+        return f.sent.at(-1).msg;
+    }
+    f.files.set("usersettings.json", JSON.stringify({version:8,data:{dice_profile:"id-dice"}}));
+    const listed = await rpc("models");
+    assert.equal(listed.value.data.dice,"id-dice");
+    assert.ok(!JSON.stringify(listed).includes("private"));
+    const values = Object.fromEntries(rows.map(p=>[p.name,p.id]));
+    assert.equal((await rpc("saveModels",{values,version:0})).value.version,1);
+    assert.match((await rpc("saveModels",{values:{},version:0})).error,/another tab/);
+    assert.equal((await rpc("models",{},"other")).value.data.dice,undefined);
+    assert.equal(seen.length,0);
+    const generate = (feature,parts,stream) => rpc("generate", {feature,parts,stream,activeId:"id-default",
+        chatId:"main", messages:[{role:"system",content:"test"}]});
+    for (const [key,task] of MODELS) {
+        seen.length=0;
+        const {value,error} = task.tags ? await generate(task.parent,{[key]:true},false) : await generate(key,{},true);
+        assert.equal(error,undefined,key);
+        assert.equal(seen.at(-1).connection_id,"id-"+key);
+        assert.equal(seen.at(-1).userId,"user");
+        if (!task.tags) {
+            assert.equal(f.sent.at(-2).msg.chunk,"ok");
+            assert.equal(value,"ok");
+        }
+    }
+    rows = rows.filter(p=>p.name!=="warnings");
+    seen.length=0;
+    assert.match((await generate("tracker",{warnings:true})).error,/Story warnings/);
+    assert.equal(seen.length,0);
+});
+
+test("connections beyond the first page are rechecked with the authenticated user",async () => {
+    const f=fixture();
+    f.host.connections={
+        list:async ()=>Array.from({length:100},(_,i)=>({id:"p"+i})),
+        get:async (id,user)=>user==="user" && id==="valid" ? {id} : null
+    };
+    await f.receive({id:"a",method:"models",profileIds:["p1","bad","valid","valid"]},"user","tab");
+    const profiles=f.sent.at(-1).msg.value.profiles;
+    assert.equal(profiles.length,101);
+    assert.equal(profiles.at(-1).id,"valid");
+});
+
+test("party lore uses prompt-local ordering without changing saved books or sticky identity",async () => {
+    const f = fixture();
+    const e={book_source:"character", id:"a", comment:"Kael", key:[], content:"Archer",
+        position:0,depth:0,selective_logic:0,group_weight:1,sticky:0,cooldown:0,delay:0,probability:32, priority:30, order_value:50};
+    const entries = [e,{...e,id:"b",sticky:2},{...e,id:"c",disabled:true}];
+    await f.turn({party:[{name:"Kael"}]});
+    assert.deepEqual([...f.lore({...ctx,entries}).forced],["a","b"]);
+    f.host.host = {capabilities:{"world-info-additional-entries-v1":1}};
+    assert.equal(f.lore({...ctx,entries,purpose:"query"}),undefined);
+    const result = f.lore({...ctx,entries});
+    assert.deepEqual([...result.disabled],["a"]);
+    assert.deepEqual([...result.forced],["gm-party-a","b"]);
+    assert.equal(result.additionalEntries.length,1);
+    const [local] = result.additionalEntries;
+    assert.equal(local.exclude_greeting,false);
+    assert.equal(local.priority,130);
+    assert.equal(local.order_value,150);
+    assert.equal(local.probability,100);
+    assert.equal(e.order_value,50);
 });

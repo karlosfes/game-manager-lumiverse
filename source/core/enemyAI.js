@@ -18,7 +18,7 @@ import { parseAttrs, escAttr, decodeEntities } from "./toolParser.js";
 import { sheetXml as renderSheet } from "./sheetXml.js";
 import { valueGuidelines } from "./valueGuidelines.js";
 import { getPreviousPrePassRaw } from "./prePass.js";
-import { resolveCombatProfile, sendRequestViaProfile } from "../util/connectionService.js";
+import { generateFor } from "../util/connectionService.js";
 import { buildDeepContext } from "../util/loreContext.js";
 import { scenarioBriefBlock } from "./scenarioBrief.js";
 
@@ -172,7 +172,6 @@ export async function runEnemyAI({ maxActions = 6, playerAction = null } = {}) {
 
     try {
         const st = getContext();
-        const profileId = resolveCombatProfile(st, s.combat_profile, s.premaster_profile, s.connection_profile);
         let systemContent = systemPrompt(playerAction);
         const brief = scenarioBriefBlock();
         if (brief) systemContent += `\n\n${brief}`;
@@ -200,7 +199,7 @@ export async function runEnemyAI({ maxActions = 6, playerAction = null } = {}) {
             { role: "system", content: systemContent },
             { role: "user", content: collectContext(maxActions, playerAction) },
         ];
-        const reply = await sendRequestViaProfile(profileId, messages);
+        const reply = await generateFor("enemyAI", messages);
         const actions = parseEnemyActions(reply || "");
         if (actions === null) {
             logDebug("enemyAI: no usable actions in reply — caller will fall back to generic attacks");

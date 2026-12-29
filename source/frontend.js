@@ -1,4 +1,5 @@
 import { requestId } from "./host/requestId.js";
+import { modelPicker } from "./ui/modelPicker.js";
 import jq from "jquery";
 import { createGame } from "game-factory";
 import css from "game-styles";
@@ -34,6 +35,12 @@ export function setup(ctx) {
 
     function rpc(chatId, method, data, onChunk) {
         const id = requestId(ctx);
+        // The worker list is paged at 100. Send only IDs of other profiles
+        // visible in this session. The worker rechecks every ID with Spindle.
+        if (method === "models" || method === "saveModels") {
+            const list = ctx.state.get("connections.profiles");
+            if (Array.isArray(list)) data = { ...data, profileIds: list.map(p => p.id) };
+        }
         return new Promise((resolve, reject) => {
             const timer = setTimeout(() => {
                 requests.delete(id);
@@ -44,13 +51,19 @@ export function setup(ctx) {
         });
     }
 
+    const activeConnection = () => ctx.connections?.getActive?.()?.activeProfileId ?? ctx.state.get("connections.active")?.activeProfileId;
+    const models = modelPicker(jq, rpc, activeConnection, toast);
+    cleanups.push(models.destroy);
+    const modelAction = ctx.ui.registerInputBarAction({ id: "gm_models", label: "Game Manager models" });
+    cleanups.push(modelAction.onClick(models.open));
     function session(chatId) {
         const dirty = new Set();
         let busy = false;
         let game, timer, saving = Promise.resolve(), actions = Promise.resolve(), active = true;
         const host = {
             chatId, dom: ctx.dom, alive: () => active,
-            activeConnection: () => ctx.state.get("connections.active").activeProfileId,
+            activeConnection, showModels: models.open,
+            composer: ctx.host?.capabilities?.["composer-v1"] >= 1 ? ctx.composer : null,
             call(method, data, onChunk) {
                 if (!active) throw new Error("Chat closed");
                 return rpc(chatId, method, data, onChunk);
@@ -154,11 +167,13 @@ export function setup(ctx) {
     }
     const card = jq(`<section id="gm_extension_settings">
         <strong>Game Manager</strong>
-        <div>Open a chat to manage the party and choose model profiles. Automatic tracking can make extra model calls.</div>
+        <div>Assign saved connections to individual AI features. Automatic tracking can make extra model calls.</div>
         <div>Place <code>{{gamemaster-low-priority}}</code> before chat history and <code>{{gamemaster-high-priority}}</code> near the final instructions in your preset.</div>
-        <button type="button">Game Manager settings</button>
+        <button type="button" id="gm_spindle_models">Models by feature</button>
+        <button type="button" id="gm_spindle_settings">Game Manager settings</button>
     </section>`);
-    card.find("button").on("click", () => open(true).catch(report));
+    card.find("#gm_spindle_models").on("click", models.open);
+    card.find("#gm_spindle_settings").on("click", () => open(true).catch(report));
     ctx.ui.mount("settings_extensions").append(card[0]);
     cleanups.push(() => card.remove());
     tools.find("#gm_toggle").on("click", () => open(false).catch(report));
@@ -210,12 +225,8 @@ export function setup(ctx) {
     cleanups.push(ctx.state.subscribe("chat.active", ({ chatId }) => {
         if (current?.chatId !== chatId) select(chatId);
     }));
-    cleanups.push(ctx.state.subscribe("connections.active", ({ activeProfileId }) => {
-        current?.run(g => g.connection(activeProfileId)).catch(report);
-    }));
-    cleanups.push(ctx.state.subscribe("connections.profiles", profiles => {
-        current?.run(g => g.profiles(profiles)).catch(report);
-    }));
+    cleanups.push(ctx.state.subscribe("connections.active", models.refresh));
+    cleanups.push(ctx.state.subscribe("connections.profiles", models.refresh));
     for (const type of ["MESSAGE_DELETED", "MESSAGE_SWIPED", "SWIPE_EDITED", "MESSAGE_EDITED"]) {
         cleanups.push(ctx.events.on(type, event => {
             if (event.chatId === current?.chatId) current.run(g => g.reconcile({ ...event, type })).catch(report);
@@ -226,6 +237,7 @@ export function setup(ctx) {
         closing = true;
         current?.stop().catch(console.warn);
         for (const dispose of cleanups) dispose?.();
+        modelAction.destroy();
         toggle.destroy();
         configure.destroy();
         tools.remove();

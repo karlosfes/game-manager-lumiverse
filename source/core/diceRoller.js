@@ -10,7 +10,7 @@
 // the roll animates; the weighted result is then appended permanently to the
 // player's message and queued for high-priority injection.
 //
-// Uses the pre-master connection profile (util/connectionService.js).
+// Uses the Dice rolls connection, inheriting from the router by default.
 
 import { extension_settings, getContext } from "../host/context.js";
 import { substituteParams } from "../host/context.js";
@@ -25,7 +25,7 @@ import { storeMessageData, recentMessages, sceneContextBlock } from "../util/cha
 import { parseAttrs, escAttr, decodeEntities } from "./toolParser.js";
 import { sheetXml as renderSheet } from "./sheetXml.js";
 import { valueGuidelines } from "./valueGuidelines.js";
-import { sendRequestViaProfile, resolveDiceProfile } from "../util/connectionService.js";
+import { generateFor } from "../util/connectionService.js";
 import { buildDeepContext } from "../util/loreContext.js";
 import { scenarioBriefBlock } from "./scenarioBrief.js";
 import { diceBubble, attachRollToMessage } from "../ui/diceBubble.js";
@@ -189,7 +189,6 @@ export async function rollDice(playerAction, mesId, { title = null } = {}) {
     const bubble = diceBubble.show(title ? `${title}` : "Judging action...");
     try {
         const st = getContext();
-        const profileId = resolveDiceProfile(st, s.dice_profile, s.premaster_profile, s.connection_profile);
         // Deep context (own "Deep Context for Engines" setting) goes into the
         // system message, after the dice engine instructions — the roller must
         // know who and where the scene is to build fitting outcome tiers.
@@ -227,7 +226,7 @@ export async function rollDice(playerAction, mesId, { title = null } = {}) {
         ];
 
         // Stream the pre-master reply; surface tiers one by one as they arrive.
-        const reply = await sendRequestViaProfile(profileId, messages, {
+        const reply = await generateFor("dice", messages, {
             stream: true,
             onChunk: (partial) => {
                 streamed = partial;

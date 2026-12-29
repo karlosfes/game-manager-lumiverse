@@ -15,7 +15,7 @@ import { stateManager, playerLabel, charLabel } from "../stateManager.js";
 import { escAttr } from "../toolParser.js";
 import { sheetXml as renderSheet } from "../sheetXml.js";
 import { valueGuidelines } from "../valueGuidelines.js";
-import { resolveDiceProfile, sendRequestViaProfile } from "../../util/connectionService.js";
+import { generateFor } from "../../util/connectionService.js";
 import { buildDeepContext } from "../../util/loreContext.js";
 import { scenarioBriefBlock } from "../scenarioBrief.js";
 import { recentMessages, sceneContextBlock } from "../../util/chatStore.js";
@@ -125,13 +125,11 @@ function collectContext(partyActions, enemyActions, stateLines = [], untracked =
 // Runs the oracle. `onStream(groups)` fires with partial groups for the
 // bubble. Returns sanitized groups, or null when the call failed — the caller
 // then degrades to effect-less generic tiers.
-export async function adjudicateRound({ playerAction = "", partyActions = [], enemyActions = [], stakes = "Health", dice = null, shape = null, stateLines = [], untracked = [], bystanders = [], rules = [], opts = {}, onStream = null } = {}) {
+export async function adjudicateRound({ kind = "clash", playerAction = "", partyActions = [], enemyActions = [], stakes = "Health", dice = null, shape = null, stateLines = [], untracked = [], bystanders = [], rules = [], opts = {}, onStream = null } = {}) {
     const s = gmSettings();
     if (!partyActions.length && !enemyActions.length) return null;
     try {
         const st = getContext();
-        // Same routing as the dice roller (Dice Rolls profile -> pre-master chain).
-        const profileId = resolveDiceProfile(st, s.dice_profile, s.premaster_profile, s.connection_profile);
         let systemContent = systemPrompt(stakes, dice, shape, { rules, hasState: stateLines.length > 0, opts });
         const brief = scenarioBriefBlock();
         if (brief) systemContent += `\n\n${brief}`;
@@ -155,7 +153,7 @@ export async function adjudicateRound({ playerAction = "", partyActions = [], en
             { role: "user", content: collectContext(partyActions, enemyActions, stateLines, untracked, bystanders) },
         ];
         let streamed = "";
-        const reply = await sendRequestViaProfile(profileId, messages, {
+        const reply = await generateFor(kind + "Oracle", messages, {
             stream: !!onStream,
             onChunk: (partial) => {
                 streamed = partial;

@@ -1,4 +1,4 @@
-import { composerAnchor, composerInput, commitDraft } from "../host/composer.js";
+import { composerAnchor } from "../host/composer.js";
 // Dice roll bubble — visual feedback for the pre-master flow.
 // Phase 1 (rolling): a bubble floats centered ABOVE the chat input bar; a dice
 // cycles through its faces while shaking, tier options stream in one by one

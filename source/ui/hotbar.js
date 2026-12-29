@@ -1,4 +1,4 @@
-import { composerAnchor, composerInput, commitDraft } from "../host/composer.js";
+import { composerAnchor, changeDraft } from "../host/composer.js";
 // Action hotbar — Skills/Items pills floating above the chat input bar.
 // Clicking a pill opens a drawer panel with one always-open group per party
 // character (the MC first). Each entry expands to show its details; the +
@@ -279,13 +279,7 @@ class Hotbar {
             for (const p of rest) setQuickAction(p);
         } else {
             setQuickAction(intent);
-            const ta = composerInput();
-            if (ta && !String(ta.value ?? "").trim()) {
-                ta.value = quickPhrase(intent);
-                ta.setSelectionRange(ta.value.length, ta.value.length);
-                commitDraft(ta);
-                ta.focus();
-            }
+            changeDraft(text => text.trim() ? text : quickPhrase(intent));
         }
         this.refresh();
     }
@@ -362,17 +356,10 @@ class Hotbar {
 
     // Drops the entry name into the input bar (see module header for phrasing).
     _insert(char, name, isMc) {
-        const ta = composerInput();
-        if (!ta || !name) return;
-        const cur = String(ta.value ?? "");
-        if (!cur.trim()) {
-            ta.value = isMc ? `Use ${name} to ` : `${char.name || "Ally"} uses ${name} to `;
-        } else {
-            ta.value = cur + (/\s$/.test(cur) ? "" : " ") + name;
-        }
-        ta.setSelectionRange(ta.value.length, ta.value.length);
-        commitDraft(ta);
-        ta.focus();
+        if (!name) return;
+        changeDraft(cur => cur.trim()
+            ? cur + (/\s$/.test(cur) ? "" : " ") + name
+            : isMc ? `Use ${name} to ` : `${char.name || "Ally"} uses ${name} to `);
     }
 }
 

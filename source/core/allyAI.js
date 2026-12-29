@@ -15,7 +15,7 @@ import { stateManager, playerLabel, charLabel } from "./stateManager.js";
 import { parseAttrs, escAttr, decodeEntities } from "./toolParser.js";
 import { sheetXml as renderSheet, sharedXml } from "./sheetXml.js";
 import { valueGuidelines } from "./valueGuidelines.js";
-import { resolveCombatProfile, sendRequestViaProfile } from "../util/connectionService.js";
+import { generateFor } from "../util/connectionService.js";
 import { buildDeepContext } from "../util/loreContext.js";
 import { scenarioBriefBlock } from "./scenarioBrief.js";
 import { getPreviousPrePassRaw } from "./prePass.js";
@@ -143,7 +143,6 @@ export async function runAllyAI({ playerAction = "" } = {}) {
 
     try {
         const st = getContext();
-        const profileId = resolveCombatProfile(st, s.combat_profile, s.premaster_profile, s.connection_profile);
         let systemContent = SYSTEM_PROMPT;
         const brief = scenarioBriefBlock();
         if (brief) systemContent += `\n\n${brief}`;
@@ -171,7 +170,7 @@ export async function runAllyAI({ playerAction = "" } = {}) {
             { role: "system", content: systemContent },
             { role: "user", content: collectContext(playerAction) },
         ];
-        const reply = await sendRequestViaProfile(profileId, messages);
+        const reply = await generateFor("allyAI", messages);
         const actions = parseAllyActions(reply || "");
         if (actions === null) {
             logDebug("allyAI: no <ally_actions> block in reply — allies hold position");

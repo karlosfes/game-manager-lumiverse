@@ -9,8 +9,7 @@
 // context) — enemy mode applies through stateManager.addEnemy, party mode
 // through stateManager.addCharacter.
 
-import { extension_settings } from "../host/context.js";
-import { extensionName } from "../core/constants.js";
+import { gmSettings } from "../core/features.js";
 import { gmNotify, logDebug } from "../core/debug.js";
 import { stateManager } from "../core/stateManager.js";
 import { progression } from "../core/progression.js";
@@ -39,8 +38,9 @@ export const characterCreator = {
     onApplied: null,  // set by the host (mainPanel): (char) => select + render
 
     open({ mode = "party" } = {}) {
-        const s = extension_settings[extensionName];
-        if (!s.enabled || !s.feature_character_creator) return;
+        const s = gmSettings();
+        if (!s.enabled) return gmNotify("Choose your models in settings, then enable Game Manager with the power button.", "info");
+        if (!s.feature_character_creator) return;
         this._name = "";
         this._details = "";
         this._reference = "";
@@ -59,7 +59,7 @@ export const characterCreator = {
     // from its brief (core/characterSpawner.js). Skips the input step; the
     // brief is kept so Refine reuses the same context.
     openWithProposal({ char, mode = "party", level = null, details = "", targetCharacterId = null, applyMode = "replace" } = {}) {
-        const s = extension_settings[extensionName];
+        const s = gmSettings();
         if (!s.enabled || !s.feature_character_creator || !char) return false;
         this._name = char.name;
         this._details = String(details || "");
@@ -310,7 +310,7 @@ export const characterCreator = {
         btn.addClass("disabled gm_busy").find("span").text(" Generating...");
         const char = await generateCharacterProposal(this._brief());
         if (!char) {
-            gmNotify("Character generation failed — check the connection profile.", "error");
+            gmNotify("Character generation failed — check Models by feature in settings.", "error");
             btn.removeClass("disabled gm_busy").find("span").text(" Generate");
             return;
         }

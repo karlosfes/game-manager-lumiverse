@@ -19,7 +19,7 @@ import { progression } from "./progression.js";
 import { GM_SCHEMA, CHARACTER_CONTAINERS, CONTAINER_TYPES, defaultEntry } from "./schemas.js";
 import { parseAttrs, decodeEntities } from "./toolParser.js";
 import { chronoConfig, repairDate, parseTimeHM, pad2 } from "./chrono.js";
-import { sendRequestViaProfile, resolveWizardProfile } from "../util/connectionService.js";
+import { generateFor } from "../util/connectionService.js";
 import { buildDeepContext } from "../util/loreContext.js";
 import { scenarioBriefBlock, getScenarioBriefText, setScenarioBrief } from "./scenarioBrief.js";
 import { gmSettings, containerEnabled } from "./features.js";
@@ -490,11 +490,8 @@ export function parseSetupXml(text) {
 
 // Single setup LLM call: sends system+user, extracts the <setup> block and
 // sanitizes it. Returns a proposal or null.
-async function runSetupLLM(systemPrompt, userContent) {
-    const s = extension_settings[extensionName];
-    const st = getContext();
-    const profileId = resolveWizardProfile(st, s.wizard_profile, s.premaster_profile, s.connection_profile);
-    const reply = await sendRequestViaProfile(profileId, [
+async function runSetupLLM(feature, systemPrompt, userContent) {
+    const reply = await generateFor(feature, [
         { role: "system", content: systemPrompt },
         { role: "user", content: userContent },
     ]);
@@ -583,7 +580,7 @@ export async function generateProposal(scenarioText, { skipCharacters = false, i
             + (chronoWizard() ? CHRONO_RULE : "")
             + (skipCharacters ? SKIP_CHARACTERS_RULE : "")
             + (improvedGrounds ? IMPROVED_GROUNDS_RULE : "");
-        const proposal = await runSetupLLM(systemPrompt, await collectContext(scenarioText, { skipCharacters, improvedGrounds }));
+        const proposal = await runSetupLLM("wizard", systemPrompt, await collectContext(scenarioText, { skipCharacters, improvedGrounds }));
         if (!proposal) {
             logDebug("setupWizard: malformed proposal");
             return null;
@@ -756,7 +753,7 @@ export async function refineProposal(proposal, feedback, scenarioText, { skipCha
             + (chronoWizard() ? CHRONO_RULE : "")
             + (skipCharacters ? SKIP_CHARACTERS_RULE : "")
             + (improvedGrounds ? IMPROVED_GROUNDS_RULE : "");
-        const refined = await runSetupLLM(systemPrompt, await collectRefineContext(proposal, feedback, scenarioText, { skipCharacters, improvedGrounds }));
+        const refined = await runSetupLLM("wizardRefine", systemPrompt, await collectRefineContext(proposal, feedback, scenarioText, { skipCharacters, improvedGrounds }));
         if (!refined) {
             logDebug("setupWizard: malformed refined proposal");
             return null;

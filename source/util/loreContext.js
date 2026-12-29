@@ -11,19 +11,24 @@ async function getPersonaDescription() {
     return getContext().persona?.description || "";
 }
 
-async function activateWorldInfo() {
+async function activateWorldInfo(byBook) {
     try {
         const entries = await getContext().call("lore");
         const groups = Object.create(null);
-        for (const { book, content } of entries) (groups[book] ||= []).push(content);
-        return { wiText: "", outletEntries: groups };
+        const plain = [];
+        for (const { book, outlet, content } of entries) {
+            const name = byBook ? book : outlet;
+            if (name) (groups[name] ||= []).push(content);
+            else plain.push(content);
+        }
+        return { wiText: plain.join("\n"), outletEntries: groups };
     } catch (e) {
         logDebug("World book activation unavailable", e.message);
         return { wiText: "", outletEntries: {} };
     }
 }
 
-// Named filters apply to books on this host.
+// Original outlet rules or the world book filter used by existing installations.
 export async function buildDeepContext(_extraText = "", opts = {}) {
     const st = getContext();
     const parts = [];
@@ -66,7 +71,7 @@ export async function buildDeepContext(_extraText = "", opts = {}) {
     let wi = "";
     let outletsText = "";
     if (outletMode !== "off" || showAll) {
-        const result = await activateWorldInfo();
+        const result = await activateWorldInfo(s.deep_context_filter_by === "book");
         wi = result.wiText;
 
         const list = String(s.deep_context_outlet_list || "")

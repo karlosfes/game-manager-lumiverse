@@ -13,7 +13,7 @@
         </div>
         <div id="gm_window_actions">
             <!-- Per-chat mode + feature/tab toggles (ui/chatModeDialog.js). -->
-            <div id="gm_settings_open" class="gm_window_btn" title="Settings and profiles"><i class="fa-solid fa-gear"></i></div>
+            <div id="gm_settings_open" class="gm_window_btn" title="Settings and models"><i class="fa-solid fa-gear"></i></div>
             <div id="gm_btn_mode" class="gm_window_btn" title="Chat mode — features and tabs for this chat"><i class="fa-solid fa-sliders"></i></div>
             <!-- Master on/off switch (mirrors the Enabled checkbox in settings). -->
             <div id="gm_btn_power" class="gm_window_btn" title="Extension on/off"><i class="fa-solid fa-power-off"></i></div>
@@ -40,11 +40,9 @@
                 <i class="fa-solid fa-triangle-exclamation"></i>
                 <span>Add <code>{{gamemaster-low-priority}}</code> and <code>{{gamemaster-high-priority}}</code> to your preset. Enabling automatic tracking makes extra requests to your selected model and may incur charges.</span>
             </div>
-            <div class="gm_settings_warning gm_settings_warning_danger" id="gm_no_profile_warning" style="display:none;">
-                <i class="fa-solid fa-plug-circle-exclamation"></i>
-                <span>Agentic calls use the active connection. Choose a separate model under <b>Profiles</b> if desired.</span>
-            </div>
-
+            <button id="gm_choose_models" type="button" class="menu_button" title="Assign a saved Lumiverse connection to each AI task">
+                <i class="fa-solid fa-sliders"></i> Models by feature
+            </button>
             <hr class="sysHR" />
 
             <label class="checkbox_label" for="gm_setting_enabled" title="Master switch for every Gamemaster feature">
@@ -87,7 +85,7 @@
                     <b>LLM</b>
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                 </div>
-                <div class="inline-drawer-content" style="display:none;">
+                <div class="inline-drawer-content">
                     <div class="gm_settings_grid">
                         <label class="checkbox_label" for="gm_setting_pre_pass" title="An LLM judges every action (rolls, transactions, warnings) instead of keyword matching">
                             <input id="gm_setting_pre_pass" type="checkbox" />
@@ -142,7 +140,7 @@
                     <b>Features</b>
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                 </div>
-                <div class="inline-drawer-content" style="display:none;">
+                <div class="inline-drawer-content">
                     <div class="gm_field gm_field_inline gm_mode_row">
                         <label for="gm_setting_default_mode" title="Mode every chat starts with until you pick one for it in the window (sliders button). 'Custom' uses the toggles below.">Default mode</label>
                         <select id="gm_setting_default_mode" class="text_pole"></select>
@@ -265,7 +263,7 @@
                     <b>Interface</b>
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                 </div>
-                <div class="inline-drawer-content" style="display:none;">
+                <div class="inline-drawer-content">
                     <div class="gm_settings_grid">
                         <label class="checkbox_label" for="gm_setting_open_panel">
                             <input id="gm_setting_open_panel" type="checkbox" />
@@ -301,7 +299,7 @@
                     <b>Notifications</b>
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                 </div>
-                <div class="inline-drawer-content" style="display:none;">
+                <div class="inline-drawer-content">
                     <div class="gm_settings_grid">
                         <label class="checkbox_label" for="gm_setting_notify" title="Master switch: game-state events pop up in the status bubble above the input bar. Suppressed while edit mode is on.">
                             <input id="gm_setting_notify" type="checkbox" />
@@ -356,7 +354,7 @@
                     <b>Sounds</b>
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                 </div>
-                <div class="inline-drawer-content" style="display:none;">
+                <div class="inline-drawer-content">
                     <div class="gm_settings_grid">
                         <label class="checkbox_label" for="gm_setting_sound" title="Synthesized dice sounds (Web Audio, no assets): a tumbling roll while the dice/combat bubbles animate, and a distinct jingle per outcome — Critical Failure, Failure, Success, Critical Success.">
                             <input id="gm_setting_sound" type="checkbox" />
@@ -376,18 +374,6 @@
                 </div>
             </div>
 
-            <div class="inline-drawer">
-                <div class="inline-drawer-toggle inline-drawer-header">
-                    <b>Profiles</b>
-                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
-                </div>
-                <div class="inline-drawer-content">
-                    <!-- Profile drawers are generated from the PROFILE_DRAWERS registry in ui/settingsUI.js -->
-                    <div id="gm_profile_drawers"></div>
-                    <hr class="sysHR" />
-                </div>
-            </div>
-            <hr class="sysHR" />
         </div>
     </div>
 </div>

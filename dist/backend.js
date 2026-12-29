@@ -1,3 +1,157 @@
+// host/models.js
+var ACTIVE = "@active";
+var GROUPS = [
+  ["turn", "Turns", [
+    ["default", "Game Manager default", "", "All features inherit this unless you choose a different connection.", "connection_profile"],
+    ["router", "Pre-pass router", "default", "Reads actions, suggests skills and rewrites, and chooses rolls and transactions.", "premaster_profile"],
+    ["tracker", "Post-pass tracker", "default", "Updates sheets, resources, warnings, roster, bonds, progression and time."],
+    ["manual", "Rerun tracker", "tracker", "Rechecks the last reply from the panel."],
+    ["dice", "Dice rolls", "router", "Proposes outcomes for a skill or chance check.", "dice_profile"],
+    ["transactions", "Transactions", "router", "Decides costs and gains, including the accountant fallback.", null, "transaction"]
+  ]],
+  ["action", "Router details", [
+    ["rewrite", "Action rewrite", "router", "Clarifies the player’s intent.", null, "rewrite"],
+    ["suggest", "Skill suggestions", "router", "Matches the action to a tracked skill.", null, "skill"],
+    ["allyPlan", "Contest ally actions", "router", "Chooses actions for allies outside legacy combat.", null, "act"],
+    ["rollPlan", "Roll decision", "router", "Decides whether a check is needed.", null, "roll"],
+    ["battlePlan", "Combat detection", "router", "Identifies fights and reactive defenses.", null, "combat"],
+    ["contestPlan", "Contest detection", "router", "Starts, pauses or ends other competitions.", null, "contest contest_end"],
+    ["preWarnings", "Action warnings", "router", "Raises or clears warnings before narration.", null, "warning"],
+    ["relevance", "Relevant context", "router", "Chooses relevant resources for the story.", null, "relevant"],
+    ["notes", "Story notes", "router", "Passes contextual remarks to the narrator.", null, "note"]
+  ]],
+  ["tracking", "Tracker details", [
+    ["resources", "Resource changes", "tracker", "Updates character and shared values.", null, "change_values"],
+    ["attributes", "Attributes", "tracker", "Adjusts attributes.", null, "set_attributes"],
+    ["traits", "Traits", "tracker", "Updates descriptive traits.", null, "set_traits"],
+    ["inventory", "Inventory", "tracker", "Adds or removes items.", null, "add_items remove_items"],
+    ["transfers", "Changes of allegiance", "tracker", "Moves characters between enemies and the party.", null, "transfer"],
+    ["statuses", "Statuses", "tracker", "Applies or clears conditions.", null, "set_statuses clear_statuses"],
+    ["useSkills", "Skill use", "tracker", "Tracks skills and cooldowns.", null, "use_skills"],
+    ["progression", "Experience", "tracker", "Awards experience for progression.", null, "grant_exp"],
+    ["custom", "Custom fields", "tracker", "Updates custom tracked entries.", null, "update_custom"],
+    ["warnings", "Story warnings", "tracker", "Follows warnings after narration.", null, "warnings"],
+    ["threads", "Story threads", "tracker", "Follows open story threads.", null, "threads"],
+    ["enemies", "Enemy tracking", "tracker", "Follows enemy arrivals and departures.", null, "enemies"],
+    ["recruits", "New character detection", "tracker", "Creates briefs for spawn review.", null, "new_characters"],
+    ["renames", "Name changes", "tracker", "Tracks character identity changes.", null, "renames"],
+    ["rotation", "Roster rotation", "tracker", "Tracks who joins or leaves the scene.", null, "scene_cast"],
+    ["death", "Permadeath", "tracker", "Tracks character deaths.", null, "deaths"],
+    ["knockout", "Knockouts", "tracker", "Tracks incapacitation and recovery.", null, "knockouts"],
+    ["bonds", "Bonds", "tracker", "Tracks relationship changes and stages.", null, "bonds"],
+    ["clock", "Clock, schedules and plans", "tracker", "Tracks time and plans in the world.", null, "chrono"],
+    ["heat", "Router heat", "tracker", "Wakes or pauses the router.", null, "router"]
+  ]],
+  ["setup", "Scenario & sheets", [
+    ["wizard", "Scenario wizard", "router", "Creates the initial campaign and its party.", "wizard_profile"],
+    ["wizardRefine", "Refine scenario", "wizard", "Revises the setup using your feedback."],
+    ["character", "Create character", "wizard", "Builds a new party member."],
+    ["characterRefine", "Refine character", "character", "Revises a party member’s proposed sheet."],
+    ["buildSheet", "Complete a sheet", "character", "Fills in an existing character marked for generation."],
+    ["spawnParty", "Review a new ally", "character", "Generates a sheet from a tracker brief."],
+    ["enemy", "Create enemy", "wizard", "Builds an enemy from the character creator.", "enemy_creation_profile"],
+    ["enemyRefine", "Refine enemy", "enemy", "Revises an enemy’s proposed sheet."],
+    ["spawnEnemy", "Review a new enemy", "enemy", "Prepares a proposed enemy for review."],
+    ["autoEnemy", "Dynamic enemy creation", "enemy", "Builds an enemy immediately without review."],
+    ["skills", "Generate skill tree", "wizard", "Creates or extends a six-tier segment."],
+    ["skillsRefine", "Refine skill tree", "skills", "Revises the latest segment."]
+  ]],
+  ["combat", "Combat", [
+    ["combat", "Combat AI default", "router", "Shared default for combatants and rival decisions.", "combat_profile"],
+    ["allyAI", "Ally actions", "combat", "Chooses allied actions in legacy combat."],
+    ["enemyAI", "Enemy actions", "combat", "Chooses enemy actions in fights, including Quick Battle."],
+    ["clashes", "Legacy clash resolver", "dice", "Adjudicates exchanges in the legacy combat system."],
+    ["clashOracle", "Fight oracle", "dice", "Judges fight rounds, including Quick Battle."]
+  ]],
+  ["contests", "Other contests", [
+    ["raceOpposition", "Race rivals", "combat", "Chooses actions for rivals during a race."],
+    ["raceOracle", "Race oracle", "dice", "Judges race outcomes."],
+    ["scoresOpposition", "Score rivals", "combat", "Chooses moves in scored competitions."],
+    ["scoresOracle", "Score oracle", "dice", "Judges scored rounds."],
+    ["challengeOracle", "Challenge oracle", "dice", "Judges challenges and obstacles."]
+  ]]
+];
+var MODELS = new Map(GROUPS.flatMap(([, , rows]) => rows.map(([key, label, parent, hint, legacy, tags]) => [key, { key, label, parent, hint, legacy, tags: tags?.split(" ") }])));
+function legacyChoices(settings) {
+  const values = {};
+  for (const { key, legacy } of MODELS.values()) {
+    if (legacy && typeof settings[legacy] === "string" && settings[legacy]) values[key] = settings[legacy];
+  }
+  return values;
+}
+function summaries(rows) {
+  return rows.filter((p) => p.id && (!p.kind || p.kind === "llm")).map((p) => ({
+    id: p.id,
+    name: p.name || p.model || p.id,
+    model: p.model || "",
+    provider: p.provider || "",
+    is_default: !!p.is_default
+  }));
+}
+function choiceFor(feature, values) {
+  if (!MODELS.has(feature)) throw new Error("Unknown Game Manager model assignment.");
+  for (let k = feature; k; k = MODELS.get(k).parent) {
+    if (values[k]) return values[k];
+  }
+  return ACTIVE;
+}
+function resolveModel(feature, values, profiles, active) {
+  const selected = choiceFor(feature, values);
+  if (selected === ACTIVE) {
+    if (active) return profiles.find((p) => p.id === active);
+    return profiles.find((p) => p.is_default);
+  }
+  return profiles.find((p) => p.id === selected);
+}
+function validateChoices(values, previous, profiles) {
+  if (!values || typeof values !== "object" || Array.isArray(values)) throw new Error("Invalid model selections.");
+  const clean = {};
+  for (const [key, value] of Object.entries(values)) {
+    if (!MODELS.has(key) || typeof value !== "string") throw new Error("Invalid model selection.");
+    if (!value) continue;
+    if (value !== ACTIVE && value !== previous[key] && !profiles.some((p) => p.id === value))
+      throw new Error(MODELS.get(key).label + " needs an available saved connection. Refresh the list.");
+    clean[key] = value;
+  }
+  return clean;
+}
+function planGeneration(feature, parts, values, profiles, active) {
+  function target(key) {
+    const profile = resolveModel(key, values, profiles, active);
+    if (!profile) {
+      throw new Error(MODELS.get(key).label + " needs a saved connection. Open Game Manager → Models to choose one.");
+    }
+    return profile.id;
+  }
+  const main = { id: target(feature), exclude: [] };
+  const calls = /* @__PURE__ */ new Map([[main.id, main]]);
+  const pass = feature === "manual" ? "tracker" : feature;
+  if (pass === "router" || pass === "tracker") {
+    for (const { key, parent, tags } of MODELS.values()) {
+      if (!tags || parent !== pass || !parts?.[key] || !values[key]) continue;
+      const id = target(key);
+      if (id === main.id) continue;
+      if (!calls.has(id)) calls.set(id, { id, include: [] });
+      calls.get(id).include.push(...tags);
+      main.exclude.push(...tags);
+    }
+  }
+  return [...calls.values()];
+}
+function restrictPrompt(messages, call) {
+  const names = (call.include || call.exclude).map((t) => "<" + t + ">").join(", ");
+  const instruction = call.include ? "Your only assignment for this pass is to return these top-level tools when appropriate: " + names + ". Use the original tool format. Omit all other tools. If none apply, return <nothing/>." : "Another specialist handles the following top-level tools. Omit them from this pass: " + names + ".";
+  return messages.map((m, i) => i ? m : { ...m, content: m.content + "\n\n" + instruction });
+}
+function mergeReplies(feature, calls, replies) {
+  if (calls.length === 1) return replies[0];
+  const regex = (tags) => new RegExp("<(" + tags.join("|") + ")\\b[^>]*?(?:\\/>|>[\\s\\S]*?<\\/\\1\\s*>)", "gi");
+  let base = String(replies[0] || "").replace(regex(calls[0].exclude), "");
+  const extra = calls.slice(1).flatMap((call, i) => String(replies[i + 1] || "").match(regex(call.include)) || []);
+  if (feature === "router" && extra.length) base = base.replace(/<nothing\b[^>]*>/gi, "");
+  return [base, ...extra].join("\n").trim() || "<nothing/>";
+}
+
 // host/turns.js
 function forTurn(messages, generationType) {
   const tail = messages.at(-1);
@@ -8,6 +162,72 @@ function forTurn(messages, generationType) {
 }
 
 // inject/wiOrdering.js
+function partyActivation(entries, party, canAdd) {
+  const matches = new Set(forceParty(entries, party));
+  const forced = [], disabled = [], additionalEntries = [];
+  for (const entry of entries) {
+    if (!matches.has(entry.id)) continue;
+    if (!canAdd || entry.sticky || entry.cooldown || entry.delay || entry.automation_id) {
+      forced.push(entry.id);
+      continue;
+    }
+    const local = localCandidate(entry);
+    if (!local) {
+      forced.push(entry.id);
+      continue;
+    }
+    disabled.push(entry.id);
+    additionalEntries.push(local);
+    forced.push(local.id);
+  }
+  return additionalEntries.length ? { forced, disabled, additionalEntries } : { forced };
+}
+function localCandidate(entry) {
+  if (typeof entry.content !== "string" || !Array.isArray(entry.key)) return null;
+  const out = {
+    ...entry,
+    id: "gm-party-" + entry.id,
+    constant: true,
+    probability: 100,
+    priority: entry.priority + 100,
+    order_value: entry.order_value + 100,
+    role: entry.role ?? null,
+    scan_depth: entry.scan_depth ?? null,
+    comment: entry.comment ?? "",
+    group_name: entry.group_name ?? "",
+    keysecondary: entry.keysecondary ?? [],
+    disabled: false,
+    use_probability: false
+  };
+  for (const flag of [
+    "selective",
+    "group_override",
+    "match_whole_words",
+    "case_sensitive",
+    "use_regex",
+    "prevent_recursion",
+    "exclude_recursion",
+    "delay_until_recursion",
+    "exclude_greeting"
+  ]) {
+    out[flag] = !!out[flag];
+  }
+  for (const prop of [
+    "position",
+    "depth",
+    "priority",
+    "selective_logic",
+    "group_weight",
+    "order_value",
+    "sticky",
+    "cooldown",
+    "delay"
+  ]) {
+    if (!Number.isFinite(out[prop])) return null;
+  }
+  if (![null, "system", "user", "assistant"].includes(out.role) || out.scan_depth !== null && (!Number.isFinite(out.scan_depth) || out.scan_depth < 0) || out.outlet_name != null && typeof out.outlet_name !== "string" || typeof out.comment !== "string" || typeof out.group_name !== "string" || !Array.isArray(out.keysecondary) || [...out.key, ...out.keysecondary].some((k) => typeof k !== "string")) return null;
+  return out;
+}
 function forceParty(entries, party) {
   return entries.filter((e) => !e.disabled && ["global", "character"].includes(e.book_source) && wiSheetForEntry(e, party)).map((e) => e.id);
 }
@@ -57,7 +277,7 @@ async function save(path, userId, version, data) {
   const task = (writes.get(key) || Promise.resolve()).catch(() => {
   }).then(async () => {
     const previous = await read(path, userId);
-    if (previous.version !== version) throw new Error("Save changed in another tab. Reopen this chat before editing.");
+    if (previous.version !== version) throw new Error(path === "models.json" ? "Model choices changed in another tab. Reopen Models by feature before editing." : "Save changed in another tab. Reopen this chat before editing.");
     const next = { version: version + 1, data };
     await store.setJson(path + ".tmp", next, { userId });
     await store.move(path + ".tmp", path, userId);
@@ -77,11 +297,10 @@ async function owned(chatId, userId) {
   return chat;
 }
 async function scene(chat, userId, personaId) {
-  const [messages, persona, card, profiles] = await Promise.all([
+  const [messages, persona, card] = await Promise.all([
     api.chat.getMessages(chat.id),
     personaId ? api.personas.get(personaId, userId) : api.personas.getActive(userId),
-    chat.character_id ? api.characters.get(chat.character_id, userId) : null,
-    api.connections.list(userId)
+    chat.character_id ? api.characters.get(chat.character_id, userId) : null
   ]);
   return {
     chat: messages.map((m) => ({
@@ -95,8 +314,7 @@ async function scene(chat, userId, personaId) {
     })),
     note: chat.metadata?.authors_note?.content || chat.metadata?.note_prompt || "",
     card: card && { id: card.id, name: card.name, description: card.description, scenario: card.scenario, image_id: card.image_id },
-    persona: persona && { name: persona.name, description: persona.description, image_id: persona.image_id },
-    profiles: profiles.map(({ id, name, is_default }) => ({ id, name, is_default }))
+    persona: persona && { name: persona.name, description: persona.description, image_id: persona.image_id }
   };
 }
 async function activated(chatId, userId) {
@@ -112,11 +330,30 @@ async function activated(chatId, userId) {
     if (id && !books.has(id)) books.set(id, (await api.world_books.get(id, userId))?.name);
     const content = entry.content.slice(0, remaining);
     remaining -= content.length;
-    result.push({ book: books.get(id) || hit.bookSource || "Lore", content });
+    result.push({ outlet: entry.outlet_name?.trim() || "", book: books.get(id) || hit.bookSource || "Lore", content });
   }
   return result;
 }
+async function modelOptions(userId, req) {
+  const [profiles, saved] = await Promise.all([
+    api.connections.list(userId),
+    read("models.json", userId)
+  ]);
+  if (!saved.version) saved.data = legacyChoices((await read("settings.json", userId)).data);
+  if (profiles.length >= 100 && api.connections.get) {
+    const visible = new Set(profiles.map((p) => p.id));
+    const ids = /* @__PURE__ */ new Set([...Object.values(saved.data), req.activeId, ...Array.isArray(req.profileIds) ? req.profileIds : []]);
+    for (const id of ids) {
+      if (!safeId(id) || visible.has(id)) continue;
+      const match = await api.connections.get(id, userId);
+      if (match?.id === id) profiles.push(match);
+    }
+  }
+  return { profiles: summaries(profiles), ...saved };
+}
 async function generate(req, userId, session) {
+  const { profiles, data } = await modelOptions(userId, req);
+  const calls = planGeneration(req.feature, req.parts, data, profiles, req.activeId);
   const messages = [];
   for (const m of req.messages) {
     let content = m.content;
@@ -126,7 +363,15 @@ async function generate(req, userId, session) {
     }
     messages.push({ role: m.role, content });
   }
-  const input = { messages, userId, connection_id: req.profileId || void 0 };
+  const input = { messages, userId, connection_id: calls[0].id };
+  if (calls.length > 1) {
+    const replies = await Promise.all(calls.map(async (call) => (await api.generate.quiet({
+      ...input,
+      connection_id: call.id,
+      messages: restrictPrompt(messages, call)
+    })).content));
+    return mergeReplies(req.feature, calls, replies);
+  }
   if (!req.stream) return (await api.generate.quiet(input)).content;
   let text = "";
   for await (const chunk of api.generate.quietStream(input)) {
@@ -139,6 +384,13 @@ async function generate(req, userId, session) {
   return text;
 }
 async function request(req, userId, session) {
+  if (req.method === "models") return modelOptions(userId, req);
+  if (req.method === "saveModels") {
+    const { profiles, data } = await modelOptions(userId, req);
+    const choices = validateChoices(req.values, data, profiles);
+    const version = await save("models.json", userId, req.version, choices);
+    return { version, profiles, data: choices };
+  }
   const chat = await owned(req.chatId, userId);
   switch (req.method) {
     case "load": {
@@ -267,8 +519,13 @@ for (const level of ["low", "high"]) {
   });
 }
 api.registerWorldInfoInterceptor((ctx) => {
+  if (ctx.purpose === "query") return;
   const party = (turns.get(turnKey(ctx.chatId, false)) || turns.get(turnKey(ctx.chatId, true)))?.party;
-  if (party?.length) return { forced: forceParty(ctx.entries, party) };
+  if (party?.length) return partyActivation(
+    ctx.entries,
+    party,
+    api.host?.capabilities?.["world-info-additional-entries-v1"] >= 1
+  );
 });
 api.registerInterceptor(async (messages, ctx) => {
   const key = turnKey(ctx.chatId, ctx.dryRun);

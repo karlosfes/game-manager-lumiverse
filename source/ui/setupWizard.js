@@ -10,9 +10,9 @@
 // exactly where it was on the next open. If the stored shape ever stops
 // matching, the session is simply voided — no compatibility shims.
 
-import { extension_settings, getContext } from "../host/context.js";
+import { getContext } from "../host/context.js";
 import { saveSettingsDebounced } from "../host/context.js";
-import { extensionName } from "../core/constants.js";
+import { gmSettings } from "../core/features.js";
 import { gmNotify, logDebug } from "../core/debug.js";
 import { generateProposal, refineProposal, applyProposal } from "../core/setupWizard.js";
 import { getScenarioBriefText } from "../core/scenarioBrief.js";
@@ -96,8 +96,9 @@ export const setupWizard = {
     },
 
     open() {
-        const s = extension_settings[extensionName];
-        if (!s.enabled || !s.feature_setup_wizard) return;
+        const s = gmSettings();
+        if (!s.enabled) return gmNotify("Choose your models in settings, then enable Game Manager with the power button.", "info");
+        if (!s.feature_setup_wizard) return;
         this._proposal = null;
         this._scenario = "";
         this._refinements = 0;
@@ -175,7 +176,7 @@ export const setupWizard = {
 
     // ---------- step 1: scenario input ----------
     _renderInput() {
-        const s = extension_settings[extensionName];
+        const s = gmSettings();
         const modal = this._overlay();
         this._header(modal, "Scenario Setup");
 
@@ -240,7 +241,7 @@ export const setupWizard = {
             this._scenario = String(ta.val() || "").trim();
             const proposal = await generateProposal(this._scenario, { skipCharacters: !!this._skipCharacters, improvedGrounds: !!this._improvedGrounds });
             if (!proposal) {
-                gmNotify("Setup generation failed — check the connection profile.", "error");
+                gmNotify("Setup generation failed — check Models by feature in settings.", "error");
                 generate.removeClass("disabled gm_busy").find("span").text(" Generate Setup");
                 return;
             }

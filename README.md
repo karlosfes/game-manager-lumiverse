@@ -1,14 +1,10 @@
 # Game Manager for Lumiverse
 
-A Spindle extension for Lumiverse 1.2.5 and 1.3.0 staging. Run a campaign in a chat with a party, roster, inventory, shared resources, progression, skill trees, bonds, a world clock and contests. You can edit sheets by hand or have a model set up and track the game.
+Game Manager 0.2.0 ports [Game Manager 1.75 for SillyTavern](https://github.com/closuretxt/game-manager-st/tree/b29e92009445129840712eab5b5b44c13c4fda81) to Lumiverse with Spindle. Run a campaign with a party, roster, inventory, shared resources, progression, skill trees, bonds, a world clock and contests. Import a campaign or start one in a chat.
 
-**Automatic tracking starts off.** The setup wizard and other manual generation buttons make model calls when you use them. With tracking on, one story reply can trigger several additional requests. Review **Profiles** and your provider's pricing before enabling it.
+**Upgrading from 0.1.x** — Use **Update** on the existing Git installation in Spindle, then reload the browser tab. Local ZIP users can replace the files inside `extensions/game_manager/repo/` and restart Lumiverse. Keep your extension data. Your existing six connection choices carry over as defaults. If the frontend UUID check prevented installation, retry the Git URL below.
 
-## Version 0.1.1
-
-This release fixes the blocked frontend UUID error during Spindle installation. The frontend uses Lumiverse’s UUID helper when available. Older hosts use browser random values that work over plain HTTP on a LAN. No new permissions or save migration are required.
-
-If 0.1.0 failed to install, retry from the `main` branch. If it is already listed, update the existing Git installation and reload the browser tab.
+**New installations start with tracking off.** Choose saved connections and check costs first. Automatic turns can make additional model requests. Manual actions such as generating a skill tree can also make requests.
 
 ## Install from GitHub
 
@@ -38,14 +34,29 @@ The prebuilt extension is at the repository root. No build or changes to Lumiver
    ```
 3. Sign in as the server owner. In **Spindle → Extensions**, select **Import Local**. Review and grant the requested permissions and enable **Game Manager**. Reload the browser tab and open a chat.
 
+## Choose models
+
+1. Save the desired model in each Lumiverse LLM connection. You can save several connections with the same provider and different models.
+2. Open **Settings → Extensions → Game Manager → Models by feature**. This also works before starting a chat. In a chat, use **Game Manager models** in Extras or open the Game Manager gear and select **Models by feature**.
+3. Set **Game Manager default** or leave it on **Active connection**. Then pick any overrides, such as a different model for **Generate skill tree**, **Story warnings** or **Fight oracle**. Search across all six tabs. Choose **Save choices**.
+
+![The Models by feature panel with example local connections](docs/models.png)
+
+The 57 choices apply across your chats. Each selector lists the connection name, model and provider. The default for a child feature follows its parent. **Active connection** explicitly follows Lumiverse even if the parent uses a pinned model. Ordinary narration keeps using the chat connection. Selecting a model never changes the active chat profile.
+
+**Request costs and privacy** — The original router and tracker each make a shared call by default. Splitting details across models can add one request per additional distinct connection in that pass. For example, choosing the same second connection for inventory and warnings adds one tracker request when both are enabled. Each participating provider receives the full context for that pass. The worker filters returned tool blocks by assignment. Dedicated calls such as dice, character generation and oracles remain separate.
+
+Use **Refresh connections** after adding or editing profiles. If a pinned connection disappears, the affected model request stops and displays an error. Choose a replacement or restore inheritance. Game rules may still use their local fallback behavior.
+
+See [Feature and compatibility notes](docs/features.md) for the mapping to the original extension.
+
 ## First campaign
 
 Open a chat and select the dice icon beside the message box or choose **Game Manager** from the chat Extras menu. Use the gear for settings. You can also open **Settings → Extensions → Game Manager** while a chat is active.
 
 - In your active Lumiverse preset, add the two macros below once each to enabled prompt blocks. Save the preset.
-- Choose a connection in Lumiverse. Under **Game Manager settings → Profiles**, you can assign different connections to the tracker, pre-master, wizard, dice, enemy creation and ally/enemy AI. Empty slots fall back through the corresponding profile chain to your active connection. Recheck them after deleting a profile.
+- Review **Models by feature**. Use the sliders for per-chat features. Turn on **Enabled** or use the power button before opening the wizard. This switch applies across your chats. Keep the active chat open until tracking finishes.
 - Open the panel and select the pencil to enter edit mode. Choose **Setup Scenario**, describe the setting and party, then **Generate Setup**. Review the proposal before applying it. You can also choose **Add Character** and edit resources manually.
-- Use the sliders for this chat's features. Turn on **Enabled** or use the power button when ready. This switch applies across your chats. Keep the active chat open until tracking finishes.
 - Try an action in the chat. The hotbar puts a skill or item into the composer for you to review before sending. To check persistent context, star a resource and inspect the next prompt preview. A preview will leave the current roll field empty.
 
 | Preset macro | Suggested position | What it supplies |
@@ -65,7 +76,7 @@ Import replaces this chat's current game, annotations and rollback history. It l
 
 ## Data and permissions
 
-The backend checks chat access and uses Spindle's per-user storage. Settings are in `settings.json`, campaigns in `chats/<chat-id>.json` and uploaded portraits in `portraits/` within the extension's user directory. Back up the server data folder for a full restore. A chat transcript alone cannot restore this extension's state. A stale save from a second tab is rejected. Reopen that chat to pick up the saved version.
+The backend checks chat access and uses Spindle's per-user storage. Settings are in `settings.json`, model assignments in `models.json`, campaigns in `chats/<chat-id>.json` and uploaded portraits in `portraits/` within the extension's user directory. Back up the server data folder for a full restore. A chat transcript alone cannot restore this extension's state. A stale save from a second tab is rejected. Reopen that chat to pick up the saved version.
 
 | Permission | Use |
 | --- | --- |
@@ -80,9 +91,9 @@ Model requests can include recent messages and game data. Depending on the actio
 ## Compatibility and limits
 
 - The game engine runs in the main browser document selected by Lumiverse. Keep that tab active. Headless generations, a suspended mobile browser, or changing chats during processing can skip tracking. The pre-turn hook has a two-minute time limit. A timeout can allow narration to proceed without that turn's results.
-- Book filters use Lumiverse world book names. Lore activation uses the saved conversation. Additional wizard text does not independently trigger more books. The optional party rule requests matching global and character entries within the host's budget. It does not edit books or apply SillyTavern's numeric ordering boost.
-- Profiles are selected per request. Recreate any SillyTavern connection choices and check host-specific macros in custom instructions. Some interface features use Lumiverse 1.2.5's chat markup, especially the hotbar and inline cards.
-- Tested with a local Lumiverse server, Chromium and a deterministic OpenAI-compatible test provider. Checks covered setup, a tracked turn, macro contents, preview, reload, regeneration, swipe, deletion rollback, hotbar insertion and save transfer. Real-provider output quality, group chats, every contest variant and full Quick Battle play remain unverified.
+- **Deep context** filters named outlets by default. Users upgrading from 0.1.x keep filtering by book name until they choose outlets in Custom instructions. Lore activation uses the saved conversation. Additional wizard text alone cannot trigger a book. See the [party lore behavior](docs/features.md#world-books) for ordering differences between host versions.
+- Lumiverse connections and macros belong to its own server. Recreate any SillyTavern profile selections, then review custom prompt instructions. On Lumiverse 1.2.5 the hotbar uses the legacy composer bridge. Hosts with Spindle's composer API use it directly.
+- The automated tests use a mock Spindle host. Browser checks used Lumiverse 1.3.0, Chromium and a local OpenAI-compatible test provider. They covered model selection, setup, separate router and tracker calls, dice, skill-tree generation, a Quick Battle round, macros, lore, prompt preview, reload, regeneration, swipe, deletion rollback, hotbar insertion and save transfer. Real-provider output quality, group chats and every combination of contest rules remain unverified.
 
 ## Build and test
 
@@ -101,6 +112,6 @@ When changing the source, commit the rebuilt entry points in `dist/` alongside t
 
 Original [Game Manager for SillyTavern](https://github.com/closuretxt/game-manager-st/tree/b29e92009445129840712eab5b5b44c13c4fda81), copyright © 2026 closuretxt. Distributed under the GNU Affero General Public License version 3. See [LICENSE](LICENSE).
 
-This independent 0.1.0 port was modified on 2026-12-15 for [Lumiverse 1.2.5](https://github.com/prolix-oc/Lumiverse/tree/d60addb2f0064b358bff7edf51d1c8bfc815908e). Changes cover the Spindle frontend and backend, UI integration, generation hooks, prompt macros, lore and profiles, per-user saves, campaign transfer, packaging and tests. The corresponding source is included. If serving a modified build to others, offer them the matching source under the AGPL.
+This independent port was updated on 2026-12-29 for [Lumiverse 1.3.0](https://github.com/prolix-oc/Lumiverse/tree/57367c590015564b4ad4808558ca81c54846b33a) with compatibility for [Lumiverse 1.2.5](https://github.com/prolix-oc/Lumiverse/tree/d60addb2f0064b358bff7edf51d1c8bfc815908e). Changes cover the Spindle frontend and backend, UI integration, generation hooks, prompt macros, lore and profiles, per-user saves, campaign transfer, packaging and tests. The corresponding source is included. If serving a modified build to others, offer them the matching source under the AGPL.
 
 Bundled dependencies include [jQuery 3.7.1](JQUERY-LICENSE.txt) and [Font Awesome Free 6.7.2](FONT-AWESOME-LICENSE.txt). Font Awesome icons and font © Fonticons, Inc.

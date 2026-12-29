@@ -27,7 +27,7 @@ import { gmSettings, getContestRulesets } from "./features.js";
 import { storeActionData } from "../util/chatStore.js";
 import { logDebug } from "./debug.js";
 import { stateManager, playerLabel, charLabel, playerNames } from "./stateManager.js";
-import { sendRequestViaProfile, resolvePremasterProfile } from "../util/connectionService.js";
+import { generateFor } from "../util/connectionService.js";
 import { buildDeepContext } from "../util/loreContext.js";
 import { scenarioBriefBlock } from "./scenarioBrief.js";
 import { parseAttrs, escAttr, decodeEntities } from "./toolParser.js";
@@ -512,14 +512,18 @@ export async function runPrePass(playerAction) {
         _prevRaw = _lastRaw;
         _lastRaw = "";
         _lastRawTs = 0;
-        const st = getContext();
-        const profileId = resolvePremasterProfile(st, s.premaster_profile, s.connection_profile);
-        logDebug(`[GM DIAG] runPrePass: calling pre-master profile='${profileId || "<same-as-current>"}'`);
         const messages = [
             { role: "system", content: await buildSystemContent(playerAction) },
             { role: "user", content: await collectContext(playerAction) },
         ];
-        const reply = await sendRequestViaProfile(profileId, messages);
+        const reply = await generateFor("router", messages, { parts: {
+            rewrite: s.feature_rewrite, suggest: s.feature_skill_suggest, rollPlan: s.feature_dice,
+            allyPlan: s.feature_combat && s.feature_ally_ai && !s.combat_legacy,
+            battlePlan: s.feature_combat,
+            contestPlan: s.feature_combat && enabledContestKinds(getContestRulesets()).some(k => k !== "clash"),
+            notes: s.feature_injection, transactions: s.feature_transactions,
+            preWarnings: s.feature_warnings, relevance: s.feature_injection
+        } });
         logDebug(`[GM DIAG] runPrePass raw reply (${String(reply || "").length} chars):`, String(reply || "").slice(0, 400));
         // Persist the router's full output on the triggering user message so
         // the dice GM (and anything else) can read it — survives reloads,

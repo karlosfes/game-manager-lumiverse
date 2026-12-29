@@ -15,7 +15,7 @@ import { stateManager, playerLabel, charLabel } from "../stateManager.js";
 import { escAttr } from "../toolParser.js";
 import { sheetXml as renderSheet } from "../sheetXml.js";
 import { parseEnemyActions } from "../enemyAI.js";
-import { resolveCombatProfile, sendRequestViaProfile } from "../../util/connectionService.js";
+import { generateFor } from "../../util/connectionService.js";
 import { scenarioBriefBlock } from "../scenarioBrief.js";
 import { recentMessages, sceneContextBlock } from "../../util/chatStore.js";
 
@@ -70,12 +70,11 @@ function oppositionContext(shape, rivals, stateLines, maxActions) {
 
 // rivals: [{ name, sheet }]. Returns actions ({ enemy, speed, title, text }),
 // [] for a deliberate no-op round, or null when the call failed.
-export async function runOpposition({ shape, rivals = [], stateLines = [], maxActions = 6 } = {}) {
+export async function runOpposition({ kind, shape, rivals = [], stateLines = [], maxActions = 6 } = {}) {
     const s = gmSettings();
     if (!rivals.length) return [];
     try {
         const st = getContext();
-        const profileId = resolveCombatProfile(st, s.combat_profile, s.premaster_profile, s.connection_profile);
         let systemContent = oppositionPrompt(shape);
         const brief = scenarioBriefBlock();
         if (brief) systemContent += `\n\n${brief}`;
@@ -90,7 +89,7 @@ export async function runOpposition({ shape, rivals = [], stateLines = [], maxAc
             }
             systemContent += `\n\n<custom>\n${rendered}\n</custom>`;
         }
-        const reply = await sendRequestViaProfile(profileId, [
+        const reply = await generateFor(kind + "Opposition", [
             { role: "system", content: systemContent },
             { role: "user", content: oppositionContext(shape, rivals, stateLines, maxActions) },
         ]);

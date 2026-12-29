@@ -23,7 +23,7 @@ import { stateManager, playerLabel, charLabel } from "./stateManager.js";
 import { parseAttrs, escAttr, decodeEntities } from "./toolParser.js";
 import { sheetXml as renderSheet } from "./sheetXml.js";
 import { valueGuidelines } from "./valueGuidelines.js";
-import { resolveDiceProfile, sendRequestViaProfile } from "../util/connectionService.js";
+import { generateFor } from "../util/connectionService.js";
 import { buildDeepContext } from "../util/loreContext.js";
 import { scenarioBriefBlock } from "./scenarioBrief.js";
 
@@ -213,7 +213,6 @@ export async function resolveClashes({ playerAction = "", partyActions = [], ene
         const st = getContext();
         // Chance engine: same routing as the dice roller (Dice Rolls profile,
         // falling back to the pre-master chain) — NOT the combat passes.
-        const profileId = resolveDiceProfile(st, s.dice_profile, s.premaster_profile, s.connection_profile);
         let systemContent = SYSTEM_PROMPT;
         // Deterministic clashes (opt-in): urge the resolver to write committed,
         // sheet-derived damage/cost/status numbers into the outcome lines.
@@ -247,7 +246,7 @@ export async function resolveClashes({ playerAction = "", partyActions = [], ene
         ];
 
         let streamed = "";
-        const reply = await sendRequestViaProfile(profileId, messages, {
+        const reply = await generateFor("clashes", messages, {
             stream: !!onStream,
             onChunk: (partial) => {
                 streamed = partial;

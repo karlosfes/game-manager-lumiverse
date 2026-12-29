@@ -19,7 +19,7 @@ import { queueHigh } from "./injection.js";
 import { sharedXml } from "./sheetXml.js";
 import { parseAttrs, escAttr } from "./toolParser.js";
 import { resolveValue } from "./valueResolver.js";
-import { sendRequestViaProfile, resolvePremasterProfile } from "../util/connectionService.js";
+import { generateFor } from "../util/connectionService.js";
 import { buildDeepContext } from "../util/loreContext.js";
 import { scenarioBriefBlock } from "./scenarioBrief.js";
 import { statusBubble } from "../ui/statusBubble.js";
@@ -89,8 +89,6 @@ export async function runTransaction(resource, playerAction, mesId = null, plan 
             tx = Math.trunc(Number(resolveValue(plan.delta, { source: "transaction" })) || 0);
             comparison = String(plan.comparison || "").slice(0, 120);
         } else {
-            const st = getContext();
-            const profileId = resolvePremasterProfile(st, s.premaster_profile, s.connection_profile);
             // Deep context (own "Deep Context for Engines" setting) goes into
             // the system message, after the accountant instructions —
             // plausible amounts depend on the setting's prices and economy.
@@ -105,7 +103,7 @@ export async function runTransaction(resource, playerAction, mesId = null, plan 
                 { role: "system", content: systemContent },
                 { role: "user", content: collectContext(resource, playerAction) },
             ];
-            const reply = await sendRequestViaProfile(profileId, messages);
+            const reply = await generateFor("transactions", messages);
             const parsed = parseReply(reply || "");
             if (!parsed || parsed.applies !== true) {
                 logDebug("transactions: no transaction implied");

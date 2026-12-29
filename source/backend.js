@@ -1,7 +1,8 @@
 // Spindle runs this file in Bun. Chat state lives outside chat transcripts.
 // Every request for a transcript first checks the authenticated chat owner.
+import { summaries, legacyChoices, validateChoices, planGeneration, mergeReplies, restrictPrompt } from "./host/models.js";
 import { forTurn } from "./host/turns.js";
-import { forceParty } from "./inject/wiOrdering.js";
+import { partyActivation } from "./inject/wiOrdering.js";
 
 const api = spindle;
 const pending = new Map();
@@ -26,7 +27,9 @@ async function save(path, userId, version, data) {
     const key = userId + "/" + path;
     const task = (writes.get(key) || Promise.resolve()).catch(() => {}).then(async () => {
         const previous = await read(path, userId);
-        if (previous.version !== version) throw new Error("Save changed in another tab. Reopen this chat before editing.");
+        if (previous.version !== version) throw new Error(path === "models.json"
+            ? "Model choices changed in another tab. Reopen Models by feature before editing."
+            : "Save changed in another tab. Reopen this chat before editing.");
         const next = { version: version + 1, data };
         await store.setJson(path + ".tmp", next, { userId });
         await store.move(path + ".tmp", path, userId);
@@ -44,11 +47,10 @@ async function owned(chatId, userId) {
 }
 
 async function scene(chat, userId, personaId) {
-    const [messages, persona, card, profiles] = await Promise.all([
+    const [messages, persona, card] = await Promise.all([
         api.chat.getMessages(chat.id),
         personaId ? api.personas.get(personaId, userId) : api.personas.getActive(userId),
-        chat.character_id ? api.characters.get(chat.character_id, userId) : null,
-        api.connections.list(userId)
+        chat.character_id ? api.characters.get(chat.character_id, userId) : null
     ]);
     // The engine indexes from zero. Retain IDs even for very old messages.
     return {
@@ -58,8 +60,7 @@ async function scene(chat, userId, personaId) {
         })),
         note: chat.metadata?.authors_note?.content || chat.metadata?.note_prompt || "",
         card: card && { id: card.id, name: card.name, description: card.description, scenario: card.scenario, image_id: card.image_id },
-        persona: persona && { name: persona.name, description: persona.description, image_id: persona.image_id },
-        profiles: profiles.map(({ id, name, is_default }) => ({ id, name, is_default }))
+        persona: persona && { name: persona.name, description: persona.description, image_id: persona.image_id }
     };
 }
 
@@ -76,12 +77,34 @@ async function activated(chatId, userId) {
         if (id && !books.has(id)) books.set(id, (await api.world_books.get(id, userId))?.name);
         const content = entry.content.slice(0, remaining);
         remaining -= content.length;
-        result.push({ book: books.get(id) || hit.bookSource || "Lore", content });
+        result.push({ outlet: entry.outlet_name?.trim() || "", book: books.get(id) || hit.bookSource || "Lore", content });
     }
     return result;
 }
 
+// Settings can be edited even before a chat is open. They are stored
+// separately from the game so a rollback or a stale tab cannot rewrite them.
+async function modelOptions(userId, req) {
+    const [profiles, saved] = await Promise.all([
+        api.connections.list(userId), read("models.json", userId)
+    ]);
+    if (!saved.version) saved.data = legacyChoices((await read("settings.json", userId)).data);
+    if (profiles.length >= 100 && api.connections.get) {
+        const visible = new Set(profiles.map(p => p.id));
+        const ids = new Set([...Object.values(saved.data), req.activeId, ...(Array.isArray(req.profileIds) ? req.profileIds : [])]);
+        for (const id of ids) {
+            if (!safeId(id) || visible.has(id)) continue;
+            const match = await api.connections.get(id, userId);
+            if (match?.id === id) profiles.push(match);
+        }
+    }
+    return { profiles: summaries(profiles), ...saved };
+}
+
 async function generate(req, userId, session) {
+    const { profiles, data } = await modelOptions(userId, req);
+    const calls = planGeneration(req.feature, req.parts, data, profiles, req.activeId);
+
     const messages = [];
     for (const m of req.messages) {
         let content = m.content;
@@ -91,7 +114,14 @@ async function generate(req, userId, session) {
         }
         messages.push({ role: m.role, content });
     }
-    const input = { messages, userId, connection_id: req.profileId || undefined };
+    const input = { messages, userId, connection_id: calls[0].id };
+    if (calls.length > 1) {
+        // Resolve and validate ALL targets before the first provider receives data.
+        const replies = await Promise.all(calls.map(async call => (await api.generate.quiet({
+            ...input, connection_id: call.id, messages: restrictPrompt(messages, call)
+        })).content));
+        return mergeReplies(req.feature, calls, replies);
+    }
     if (!req.stream) return (await api.generate.quiet(input)).content;
     let text = "";
     for await (const chunk of api.generate.quietStream(input)) {
@@ -105,6 +135,13 @@ async function generate(req, userId, session) {
 }
 
 async function request(req, userId, session) {
+    if (req.method === "models") return modelOptions(userId, req);
+    if (req.method === "saveModels") {
+        const { profiles, data } = await modelOptions(userId, req);
+        const choices = validateChoices(req.values, data, profiles);
+        const version = await save("models.json", userId, req.version, choices);
+        return { version, profiles, data: choices };
+    }
     const chat = await owned(req.chatId, userId);
     switch (req.method) {
         case "load": {
@@ -227,8 +264,10 @@ for (const level of ["low", "high"]) {
 }
 
 api.registerWorldInfoInterceptor(ctx => {
+    if (ctx.purpose === "query") return;
     const party = (turns.get(turnKey(ctx.chatId, false)) || turns.get(turnKey(ctx.chatId, true)))?.party;
-    if (party?.length) return { forced: forceParty(ctx.entries, party) };
+    if (party?.length) return partyActivation(ctx.entries, party,
+        api.host?.capabilities?.["world-info-additional-entries-v1"] >= 1);
 });
 
 api.registerInterceptor(async (messages, ctx) => {

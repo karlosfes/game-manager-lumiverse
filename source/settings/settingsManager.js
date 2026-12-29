@@ -71,7 +71,7 @@ export const defaultSettings = {
     enabled: false, // Explicit opt-in before automatic specialist calls.
     auto_update: true, // Parse AI tool-tags (change_values etc.) on received messages. Off while the system is a placeholder.
     debug_mode: false,
-    open_panel_on_start: false,
+    open_panel_on_start: true,
     feature_bubble_button: false, // Mobile-friendly floating bubble that toggles the panel (fades into a ghost when unused).
     bubble_pos: { x: null, y: null }, // Saved bubble position (null = default bottom-right corner).
     feature_hotbar: true, // Action hotbar above the input bar: Skills/Items pills with per-character drawers and one-click action insertion.
@@ -172,12 +172,6 @@ export const defaultSettings = {
     presets: structuredClone(defaultPresets),
     active_preset: "Default Preset",
 
-    connection_profile: "", // Connection profile id for the extension's own AI calls ("" = same as current connection).
-    premaster_profile: "",  // Connection profile id for pre-master calls (dice rolls / transactions). "" = same as connection_profile.
-    wizard_profile: "",     // Connection profile id for the scenario build wizard (less agentic). "" = same as premaster chain.
-    combat_profile: "",    // Connection profile id for the combat AI passes (ally/enemy actions). "" = same as premaster chain.
-    dice_profile: "",      // Connection profile id for chance calculations (dice rolls). "" = same as premaster chain.
-    enemy_creation_profile: "", // Connection profile id for automatic enemy generation (spawn-review popup flow). "" = same as wizard chain.
     dynamic_enemy_creation: false, // When on, tracker-detected enemies are auto-generated and injected — no review popup (requires Spawn review).
     edit_mode: false, // When off, all resource/entry mutation controls are hidden (view-only, hardcore feel).
     window_opacity: 50, // Floating window background opacity in percent.
@@ -211,6 +205,10 @@ export const defaultSettings = {
 export async function loadSettings() {
     extension_settings[extensionName] = extension_settings[extensionName] || {};
     const s = extension_settings[extensionName];
+
+    // Prior versions filtered by world book name. Keep existing filters
+    // intact so an update cannot silently share more lore with providers.
+    s.deep_context_filter_by ??= s.deep_context_outlet_mode ? "book" : "outlet";
 
     // Backfill any missing keys (also survives new settings in updates).
     for (const [key, value] of Object.entries(defaultSettings)) {
@@ -250,7 +248,7 @@ function onCheckbox(key, id) {
     if (OVERRIDABLE_KEYS.includes(key)) stateManager.emitChange("features");
     // Input-bar buttons (router heat, quick battle) only: a DOM event, not a
     // full panel re-render (they listen in inject/routerHeat.js, quickBattle.js).
-    else if (["pre_pass", "router_heat", "ui_quick_button", "ui_router_button"].includes(key)) document.dispatchEvent(new Event("gm:inputbar"));
+    else if (["enabled", "pre_pass", "router_heat", "ui_quick_button", "ui_router_button"].includes(key)) document.dispatchEvent(new Event("gm:inputbar"));
 }
 
 // Kept for index.js's re-export: re-reads every checkbox.

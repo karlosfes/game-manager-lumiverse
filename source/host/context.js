@@ -25,12 +25,10 @@ export function bind(host) {
 
 export function updateContext(info, records = {}) {
     const existing = new Map(context.chat.map(m => [m.id, m]));
-    const { persona, card, profiles, note } = info;
-    const active = context.activeConnection();
+    const { persona, card, note } = info;
     Object.assign(context, {
-        persona, profiles, name1: persona?.name || "Player", name2: card?.name || "Narrator",
+        persona, name1: persona?.name || "Player", name2: card?.name || "Narrator",
         characters: card ? [card] : [], characterId: 0,
-        connectionId: active || profiles.find(p => p.is_default)?.id || "",
         // Preserve object identity for delete/rollback comparisons.
         chat: info.chat.map(m => Object.assign(existing.get(m.id) || {}, records[m.id] || {}, m))
     });

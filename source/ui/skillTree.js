@@ -635,7 +635,7 @@ export const skillTreeView = {
             generate.addClass("disabled gm_busy").find("span").text(" Generating...");
             const nodes = await skillTree.generateSegment(char.id, String(textarea.val() || ""));
             if (!nodes) {
-                gmNotify("Skill tree generation failed — check the connection profile.", "error");
+                gmNotify("Skill tree generation failed — check Models by feature in settings.", "error");
                 generate.removeClass("disabled").find("span").text(" Generate");
                 return;
             }

@@ -13,14 +13,11 @@
 // feature_enemies. The creator modal is loaded via dynamic import — a
 // static one would create a core -> ui import cycle.
 
-import { extension_settings, getContext } from "../host/context.js";
-import { extensionName } from "./constants.js";
 import { gmSettings } from "./features.js";
 import { logDebug, gmNotify } from "./debug.js";
 import { stateManager } from "./stateManager.js";
 import { progression } from "./progression.js";
 import { generateCharacterProposal } from "./characterGenerator.js";
-import { resolveEnemyCreationProfile } from "../util/connectionService.js";
 
 const MAX_QUEUE = 8; // sanity cap — oldest briefs are dropped first
 
@@ -81,14 +78,11 @@ export const characterSpawner = {
     // falling back to the wizard chain) and apply it directly — the review
     // popup is skipped. Fire-and-forget: nothing blocks the tracker pass.
     _autoCreateEnemy({ name, details, level }) {
-        const s = settings();
-        const st = getContext();
-        const profileId = resolveEnemyCreationProfile(st, s.enemy_creation_profile, s.wizard_profile, s.premaster_profile, s.connection_profile);
         (async () => {
             try {
-                const char = await generateCharacterProposal({ name, details, references: [], level, kind: "enemy", chatMessages: 10, profileId });
+                const char = await generateCharacterProposal({ name, details, references: [], level, kind: "enemy", chatMessages: 10, feature: "autoEnemy" });
                 if (!char) {
-                    gmNotify(`Could not generate a sheet for ${name} — check the Enemy Creation profile.`, "error");
+                    gmNotify(`Could not generate a sheet for ${name} — check Dynamic enemy creation in Models by feature.`, "error");
                     return;
                 }
                 const created = stateManager.addEnemy(name, char);
@@ -132,26 +126,20 @@ export const characterSpawner = {
         if (!brief) return;
         this._busy = true;
         try {
-            // Enemy briefs go through the dedicated Enemy Creation profile
-            // (falls back to the wizard chain); party briefs keep the chain.
-            const s = settings();
-            const st = getContext();
             const char = await generateCharacterProposal({
                 name: brief.name,
                 details: brief.details,
                 references: [],
                 level: brief.level,
                 kind: brief.kind,
-                profileId: brief.kind === "enemy"
-                    ? resolveEnemyCreationProfile(st, s.enemy_creation_profile, s.wizard_profile, s.premaster_profile, s.connection_profile)
-                    : "",
+                feature: brief.kind === "enemy" ? "spawnEnemy" : "spawnParty",
                 // The tracker brief carries no scene context of its own —
                 // give the generator a wider recent-chat window than the
                 // wizard default so it knows WHERE the character appeared.
                 chatMessages: 10,
             });
             if (!char) {
-                gmNotify(`Could not generate a sheet for ${brief.name} — check the connection profile.`, "error");
+                gmNotify(`Could not generate a sheet for ${brief.name} — check Models by feature in settings.`, "error");
                 return;
             }
             // Auto mode: adopt the LLM-inferred level for the review display
@@ -201,7 +189,6 @@ export const characterSpawner = {
         });
         chip.append(dismiss);
         chip.on("click", () => this.reviewNext());
-        const host = $("#gm_host");
-        (host.length ? host : $("#gm_host")).append(chip);
+        $("#gm_host").append(chip);
     },
 };

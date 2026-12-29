@@ -548,7 +548,7 @@ export async function runContestTurn(action, plan, userMsgId, kind = "clash") {
         } else {
             const rivals = shape.opposition ? activeRivals(contest) : [];
             fallback = () => rivalBrainRaw(kind, rivals, ctx, maxActions);
-            enemyRaw = !rivals.length ? [] : brains ? fallback() : await runOpposition({ shape, rivals, stateLines, maxActions });
+            enemyRaw = !rivals.length ? [] : brains ? fallback() : await runOpposition({ kind, shape, rivals, stateLines, maxActions });
         }
         const enemyActions = buildEnemyActions(enemyRaw, fallback);
         bubble.addEnemyActions(enemyActions);
@@ -561,6 +561,7 @@ export async function runContestTurn(action, plan, userMsgId, kind = "clash") {
             return gs;
         };
         let groups = await adjudicateRound({
+            kind,
             playerAction: action,
             partyActions,
             enemyActions,

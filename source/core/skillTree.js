@@ -9,8 +9,6 @@
 // tagged with from_tree, so they surface everywhere (injection, lists) for
 // free — the tree structure itself is NEVER injected into the story prompt.
 
-import { extension_settings, getContext } from "../host/context.js";
-import { extensionName } from "./constants.js";
 import { gmSettings } from "./features.js";
 import { logDebug } from "./debug.js";
 import { stateManager } from "./stateManager.js";
@@ -18,7 +16,7 @@ import { progression } from "./progression.js";
 import { genId } from "./schemas.js";
 import { skillGuidelines } from "./skillGuidelines.js";
 import { skillXml, passiveXml } from "./sheetXml.js";
-import { sendRequestViaProfile, resolveWizardProfile } from "../util/connectionService.js";
+import { generateFor } from "../util/connectionService.js";
 import { buildDeepContext } from "../util/loreContext.js";
 import { scenarioBriefBlock } from "./scenarioBrief.js";
 
@@ -74,7 +72,7 @@ export const skillTree = {
 
     // ---------- generation ----------
 
-    // Generates the NEXT 3-tier segment via the wizard-profile LLM. Returns
+    // Generates the next six-tier segment. Returns
     // the new nodes or null on failure. `userWish` is the player's optional
     // "want anything in specific?" input (also used as refine feedback).
     async generateSegment(charId, userWish = "", previousSegment = null) {
@@ -152,9 +150,7 @@ export const skillTree = {
         userParts.push("Reminder: whatever else you write, deliver the nodes inside <skilltree>...</skilltree> — that block is what the system reads.");
 
         try {
-            const st = getContext();
-            const profileId = resolveWizardProfile(st, s.wizard_profile, s.premaster_profile, s.connection_profile);
-            const reply = await sendRequestViaProfile(profileId, [
+            const reply = await generateFor(previousSegment ? "skillsRefine" : "skills", [
                 { role: "system", content: systemPrompt },
                 { role: "user", content: userParts.join("\n\n") },
             ]);

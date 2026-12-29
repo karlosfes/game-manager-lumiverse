@@ -6393,6 +6393,237 @@ function requestId(ctx) {
   return Array.from(words, (word) => word.toString(16).padStart(8, "0")).join("");
 }
 
+// host/models.js
+var ACTIVE = "@active";
+var GROUPS = [
+  ["turn", "Turns", [
+    ["default", "Game Manager default", "", "All features inherit this unless you choose a different connection.", "connection_profile"],
+    ["router", "Pre-pass router", "default", "Reads actions, suggests skills and rewrites, and chooses rolls and transactions.", "premaster_profile"],
+    ["tracker", "Post-pass tracker", "default", "Updates sheets, resources, warnings, roster, bonds, progression and time."],
+    ["manual", "Rerun tracker", "tracker", "Rechecks the last reply from the panel."],
+    ["dice", "Dice rolls", "router", "Proposes outcomes for a skill or chance check.", "dice_profile"],
+    ["transactions", "Transactions", "router", "Decides costs and gains, including the accountant fallback.", null, "transaction"]
+  ]],
+  ["action", "Router details", [
+    ["rewrite", "Action rewrite", "router", "Clarifies the player’s intent.", null, "rewrite"],
+    ["suggest", "Skill suggestions", "router", "Matches the action to a tracked skill.", null, "skill"],
+    ["allyPlan", "Contest ally actions", "router", "Chooses actions for allies outside legacy combat.", null, "act"],
+    ["rollPlan", "Roll decision", "router", "Decides whether a check is needed.", null, "roll"],
+    ["battlePlan", "Combat detection", "router", "Identifies fights and reactive defenses.", null, "combat"],
+    ["contestPlan", "Contest detection", "router", "Starts, pauses or ends other competitions.", null, "contest contest_end"],
+    ["preWarnings", "Action warnings", "router", "Raises or clears warnings before narration.", null, "warning"],
+    ["relevance", "Relevant context", "router", "Chooses relevant resources for the story.", null, "relevant"],
+    ["notes", "Story notes", "router", "Passes contextual remarks to the narrator.", null, "note"]
+  ]],
+  ["tracking", "Tracker details", [
+    ["resources", "Resource changes", "tracker", "Updates character and shared values.", null, "change_values"],
+    ["attributes", "Attributes", "tracker", "Adjusts attributes.", null, "set_attributes"],
+    ["traits", "Traits", "tracker", "Updates descriptive traits.", null, "set_traits"],
+    ["inventory", "Inventory", "tracker", "Adds or removes items.", null, "add_items remove_items"],
+    ["transfers", "Changes of allegiance", "tracker", "Moves characters between enemies and the party.", null, "transfer"],
+    ["statuses", "Statuses", "tracker", "Applies or clears conditions.", null, "set_statuses clear_statuses"],
+    ["useSkills", "Skill use", "tracker", "Tracks skills and cooldowns.", null, "use_skills"],
+    ["progression", "Experience", "tracker", "Awards experience for progression.", null, "grant_exp"],
+    ["custom", "Custom fields", "tracker", "Updates custom tracked entries.", null, "update_custom"],
+    ["warnings", "Story warnings", "tracker", "Follows warnings after narration.", null, "warnings"],
+    ["threads", "Story threads", "tracker", "Follows open story threads.", null, "threads"],
+    ["enemies", "Enemy tracking", "tracker", "Follows enemy arrivals and departures.", null, "enemies"],
+    ["recruits", "New character detection", "tracker", "Creates briefs for spawn review.", null, "new_characters"],
+    ["renames", "Name changes", "tracker", "Tracks character identity changes.", null, "renames"],
+    ["rotation", "Roster rotation", "tracker", "Tracks who joins or leaves the scene.", null, "scene_cast"],
+    ["death", "Permadeath", "tracker", "Tracks character deaths.", null, "deaths"],
+    ["knockout", "Knockouts", "tracker", "Tracks incapacitation and recovery.", null, "knockouts"],
+    ["bonds", "Bonds", "tracker", "Tracks relationship changes and stages.", null, "bonds"],
+    ["clock", "Clock, schedules and plans", "tracker", "Tracks time and plans in the world.", null, "chrono"],
+    ["heat", "Router heat", "tracker", "Wakes or pauses the router.", null, "router"]
+  ]],
+  ["setup", "Scenario & sheets", [
+    ["wizard", "Scenario wizard", "router", "Creates the initial campaign and its party.", "wizard_profile"],
+    ["wizardRefine", "Refine scenario", "wizard", "Revises the setup using your feedback."],
+    ["character", "Create character", "wizard", "Builds a new party member."],
+    ["characterRefine", "Refine character", "character", "Revises a party member’s proposed sheet."],
+    ["buildSheet", "Complete a sheet", "character", "Fills in an existing character marked for generation."],
+    ["spawnParty", "Review a new ally", "character", "Generates a sheet from a tracker brief."],
+    ["enemy", "Create enemy", "wizard", "Builds an enemy from the character creator.", "enemy_creation_profile"],
+    ["enemyRefine", "Refine enemy", "enemy", "Revises an enemy’s proposed sheet."],
+    ["spawnEnemy", "Review a new enemy", "enemy", "Prepares a proposed enemy for review."],
+    ["autoEnemy", "Dynamic enemy creation", "enemy", "Builds an enemy immediately without review."],
+    ["skills", "Generate skill tree", "wizard", "Creates or extends a six-tier segment."],
+    ["skillsRefine", "Refine skill tree", "skills", "Revises the latest segment."]
+  ]],
+  ["combat", "Combat", [
+    ["combat", "Combat AI default", "router", "Shared default for combatants and rival decisions.", "combat_profile"],
+    ["allyAI", "Ally actions", "combat", "Chooses allied actions in legacy combat."],
+    ["enemyAI", "Enemy actions", "combat", "Chooses enemy actions in fights, including Quick Battle."],
+    ["clashes", "Legacy clash resolver", "dice", "Adjudicates exchanges in the legacy combat system."],
+    ["clashOracle", "Fight oracle", "dice", "Judges fight rounds, including Quick Battle."]
+  ]],
+  ["contests", "Other contests", [
+    ["raceOpposition", "Race rivals", "combat", "Chooses actions for rivals during a race."],
+    ["raceOracle", "Race oracle", "dice", "Judges race outcomes."],
+    ["scoresOpposition", "Score rivals", "combat", "Chooses moves in scored competitions."],
+    ["scoresOracle", "Score oracle", "dice", "Judges scored rounds."],
+    ["challengeOracle", "Challenge oracle", "dice", "Judges challenges and obstacles."]
+  ]]
+];
+var MODELS = new Map(GROUPS.flatMap(([, , rows]) => rows.map(([key, label, parent, hint, legacy, tags]) => [key, { key, label, parent, hint, legacy, tags: tags?.split(" ") }])));
+function choiceFor(feature, values) {
+  if (!MODELS.has(feature)) throw new Error("Unknown Game Manager model assignment.");
+  for (let k = feature; k; k = MODELS.get(k).parent) {
+    if (values[k]) return values[k];
+  }
+  return ACTIVE;
+}
+function resolveModel(feature, values, profiles, active) {
+  const selected = choiceFor(feature, values);
+  if (selected === ACTIVE) {
+    if (active) return profiles.find((p) => p.id === active);
+    return profiles.find((p) => p.is_default);
+  }
+  return profiles.find((p) => p.id === selected);
+}
+
+// ui/modelPicker.js
+function modelPicker($, rpc, active, notify) {
+  const dialog = $(`<dialog id="gm_models" aria-labelledby="gm_models_title">
+        <header><div><small>GAME MANAGER</small><h2 id="gm_models_title">Models by feature</h2></div>
+          <button type="button" class="gm_models_close" aria-label="Close">×</button></header>
+        <p>Choose saved Lumiverse connections for all your games. Your story connection stays unchanged.</p>
+        <div class="gm_model_search"><input type="search" placeholder="Find a feature…" aria-label="Find a feature">
+          <button type="button" class="gm_refresh_models">Refresh connections</button></div>
+        <nav aria-label="Model categories"></nav>
+        <div class="gm_models_info" role="status"></div>
+        <div class="gm_models_list"></div>
+        <footer><span role="status"></span><button type="button" class="gm_models_cancel">Cancel</button>
+        <button type="button" class="gm_save_models">Save choices</button></footer>
+    </dialog>`).appendTo(document.body);
+  const el = dialog[0], list = dialog.find(".gm_models_list"), info = dialog.find(".gm_models_info");
+  const input = dialog.find("input"), status = dialog.find("footer span"), save = dialog.find(".gm_save_models");
+  let loaded, draft = {}, tab = "turn", revision = 0, pending = false;
+  const describe = (p) => p ? [p.name, p.model, p.provider].filter(Boolean).join(" · ") : "Unavailable";
+  const button = (id, label) => $("<button type='button'>").text(label).attr("data-group", id).on("click", () => {
+    tab = id;
+    input.val("");
+    render();
+  });
+  for (const [key, label] of GROUPS) dialog.find("nav").append(button(key, label));
+  function dirty() {
+    return loaded && [...MODELS.keys()].some((key) => (loaded.data[key] || "") !== (draft[key] || ""));
+  }
+  function render(keepScroll = false) {
+    const scroll = keepScroll ? list[0].scrollTop : 0;
+    const q = input.val().trim().toLowerCase();
+    const profiles = loaded?.profiles || [];
+    list.empty();
+    for (const b of dialog.find("nav button")) b.setAttribute("aria-pressed", String(!q && b.dataset.group === tab));
+    let count = 0;
+    for (const [id, group, rows] of GROUPS) {
+      if (!q && id !== tab) continue;
+      for (const [key, label, parent, hint] of rows) {
+        if (q && !(group + " " + label + " " + hint).toLowerCase().includes(q)) continue;
+        const field = "gm_model_" + key;
+        const row = $("<div>").addClass("gm_model_row");
+        const caption = $("<label>").attr("for", field).append($("<b>").text(label), $("<span>").text(hint));
+        const select = $("<select>").attr({ id: field, "data-feature": key, "aria-label": label });
+        const option = (id2, text) => select.append($("<option>").val(id2).text(text));
+        const value = draft[key] || "";
+        const current = resolveModel("default", {}, profiles, active());
+        const resolved = resolveModel(key, draft, profiles, active());
+        if (parent) {
+          const inherited = resolveModel(parent, draft, profiles, active());
+          option("", "Use " + MODELS.get(parent).label + " · " + (inherited?.name || "Unavailable"));
+          option(ACTIVE, "Active connection · " + (current?.name || "None"));
+        } else option("", "Active connection · " + (current?.name || "None"));
+        for (const p of profiles) option(p.id, describe(p));
+        if (value && value !== ACTIVE && !resolved) option(value, "Missing connection — choose another");
+        select.val(value);
+        const detail = $("<small>").text(!resolved ? "No model available for this feature" : value && value !== ACTIVE ? "Saved connection · " + resolved.name : [resolved.model || resolved.name, resolved.provider].filter(Boolean).join(" · "));
+        const control = $("<div>").append(select, detail);
+        row.toggleClass("gm_model_missing", !resolved).append(caption, control);
+        list.append(row);
+        count++;
+      }
+    }
+    if (!count) list.append($("<p>").text("No matching features."));
+    list[0].scrollTop = scroll;
+    let missing = 0;
+    for (const [key, v] of Object.entries(draft)) if (v && v !== ACTIVE && !profiles.some((p) => p.id === v)) missing++;
+    info.text(!profiles.length ? "Save an LLM connection in Lumiverse, then refresh here." : missing ? "A saved connection was removed. Affected requests stop until you choose another model." : "Router and tracker details share their parent call by default. Each different connection you assign within a pass can add one billed request and receives that pass’s context.");
+    info.toggleClass("gm_model_alert", !profiles.length || !!missing);
+    status.text(dirty() ? "Unsaved changes" : profiles.length + " saved " + (profiles.length === 1 ? "connection" : "connections"));
+    save.prop("disabled", !dirty() || pending);
+  }
+  async function refresh(reset) {
+    if (!el.open || pending) return;
+    const n = ++revision;
+    if (reset) {
+      loaded = null;
+      draft = {};
+      list.empty();
+      status.text("");
+      info.text("Loading saved connections…");
+      save.prop("disabled", true);
+    }
+    try {
+      const next = await rpc(null, "models");
+      if (!el.open || revision !== n || pending) return;
+      if (!dirty() || reset) {
+        loaded = next;
+        draft = { ...next.data };
+      } else loaded.profiles = next.profiles;
+      render(!reset);
+    } catch (error) {
+      info.text(error.message).addClass("gm_model_alert");
+    }
+  }
+  function open() {
+    if (el.open) return;
+    tab = "turn";
+    input.val("");
+    el.showModal();
+    refresh(true);
+  }
+  dialog.on("change", "select", function() {
+    if (!loaded) return;
+    if (this.value) draft[this.dataset.feature] = this.value;
+    else delete draft[this.dataset.feature];
+    const focus = this.id;
+    render(true);
+    document.getElementById(focus)?.focus({ preventScroll: true });
+  });
+  input.on("input", () => render());
+  dialog.find(".gm_refresh_models").on("click", () => refresh(false));
+  dialog.find(".gm_models_cancel, .gm_models_close").on("click", () => {
+    if (!pending) el.close();
+  });
+  dialog.on("cancel", (e) => {
+    if (pending) e.preventDefault();
+  });
+  save.on("click", async () => {
+    if (!dirty() || pending) return;
+    pending = true;
+    revision++;
+    dialog.find("button, input, select").prop("disabled", true);
+    status.text("Saving…");
+    try {
+      loaded = await rpc(null, "saveModels", { version: loaded.version, values: draft });
+      el.close();
+      notify("Model choices saved.", "success");
+    } catch (error) {
+      info.text(error.message + " Close and reopen Models to reload saved choices.").addClass("gm_model_alert");
+      status.text("Unsaved changes");
+    } finally {
+      pending = false;
+      dialog.find("button, input, select").prop("disabled", false);
+    }
+  });
+  return { open, refresh: () => refresh(false), destroy() {
+    revision++;
+    el.close();
+    dialog.remove();
+  } };
+}
+
 // frontend.js
 var import_jquery = __toESM(require_jquery(), 1);
 
@@ -6420,7 +6651,7 @@ function createGame(host, $, notify) {
       return to;
     };
     var __toCommonJS = (mod) => __copyProps2(__defProp2({}, "__esModule", { value: true }), mod);
-    function getContext2() {
+    function getContext() {
       return context;
     }
     function saveSettingsDebounced() {
@@ -6447,16 +6678,13 @@ function createGame(host, $, notify) {
     }
     function updateContext(info, records = {}) {
       const existing = new Map(context.chat.map((m) => [m.id, m]));
-      const { persona, card, profiles, note } = info;
-      const active = context.activeConnection();
+      const { persona, card, note } = info;
       Object.assign(context, {
         persona,
-        profiles,
         name1: persona?.name || "Player",
         name2: card?.name || "Narrator",
         characters: card ? [card] : [],
         characterId: 0,
-        connectionId: active || profiles.find((p) => p.is_default)?.id || "",
         // Preserve object identity for delete/rollback comparisons.
         chat: info.chat.map((m) => Object.assign(existing.get(m.id) || {}, records[m.id] || {}, m))
       });
@@ -7909,15 +8137,15 @@ function createGame(host, $, notify) {
     function playerLabel() {
       const custom = String(settings()?.player_label || "").trim();
       if (custom) return custom;
-      return String(getContext2()?.name1 || "Player");
+      return String(getContext()?.name1 || "Player");
     }
     function playerNames() {
-      return [playerLabel(), getContext2()?.name1].filter(Boolean);
+      return [playerLabel(), getContext()?.name1].filter(Boolean);
     }
     function charLabel(mesName = "") {
       const custom = String(settings()?.char_label || "").trim();
       if (custom) return custom;
-      return String(mesName || getContext2()?.name2 || "Narrator");
+      return String(mesName || getContext()?.name2 || "Narrator");
     }
     function _normalizeProgression(c) {
       const p = c.progression && typeof c.progression === "object" && !Array.isArray(c.progression) ? c.progression : {};
@@ -7935,7 +8163,7 @@ function createGame(host, $, notify) {
       };
     }
     function chatStore() {
-      const st = getContext2();
+      const st = getContext();
       if (st?.chatMetadata) {
         st.chatMetadata.game_manager = st.chatMetadata.game_manager || {};
         return st.chatMetadata.game_manager;
@@ -8116,7 +8344,7 @@ function createGame(host, $, notify) {
             if (store2) {
               store2.data = _data;
               try {
-                const st = getContext2();
+                const st = getContext();
                 if (typeof st.saveMetadataDebounced === "function") st.saveMetadataDebounced();
                 else st.saveMetadata();
               } catch (e) {
@@ -9129,7 +9357,7 @@ function createGame(host, $, notify) {
       return extension_settings[extensionName] || {};
     }
     function chatBucket(create = false) {
-      const st = getContext2();
+      const st = getContext();
       if (!st?.chatMetadata || !st.getCurrentChatId?.()) return null;
       const gm = st.chatMetadata.game_manager;
       if (!gm && !create) return null;
@@ -9141,7 +9369,7 @@ function createGame(host, $, notify) {
     }
     function saveChat() {
       try {
-        const st = getContext2();
+        const st = getContext();
         if (typeof st.saveMetadataDebounced === "function") st.saveMetadataDebounced();
         else st.saveMetadata?.();
       } catch (e) {
@@ -9149,7 +9377,7 @@ function createGame(host, $, notify) {
       }
     }
     function hasChat() {
-      return !!getContext2()?.getCurrentChatId?.();
+      return !!getContext()?.getCurrentChatId?.();
     }
     function getChatMode() {
       const m = chatBucket()?.mode;
@@ -9532,25 +9760,25 @@ function createGame(host, $, notify) {
       const editor = $("<div>").addClass("gm_entry_editor");
       for (const field of def.fields) {
         const wrap = $("<div>").addClass("gm_field");
-        let input;
+        let input2;
         if (field.type === "textarea") {
-          input = $("<textarea>").addClass("gm_input").val(entry[field.key] ?? "");
+          input2 = $("<textarea>").addClass("gm_input").val(entry[field.key] ?? "");
           wrap.addClass("gm_field_wide");
         } else if (field.type === "select") {
-          input = $("<select>").addClass("gm_input");
-          for (const opt of field.options) input.append($("<option>").val(opt).text(opt));
-          input.val(entry[field.key] ?? field.default);
+          input2 = $("<select>").addClass("gm_input");
+          for (const opt of field.options) input2.append($("<option>").val(opt).text(opt));
+          input2.val(entry[field.key] ?? field.default);
         } else if (field.type === "checkbox") {
-          input = $("<input>").attr("type", "checkbox").prop("checked", !!entry[field.key]);
+          input2 = $("<input>").attr("type", "checkbox").prop("checked", !!entry[field.key]);
         } else {
-          input = $("<input>").attr("type", field.type === "number" ? "number" : "text").addClass("gm_input").val(entry[field.key] ?? "");
-          if (field.type === "number") input.attr("step", "any");
+          input2 = $("<input>").attr("type", field.type === "number" ? "number" : "text").addClass("gm_input").val(entry[field.key] ?? "");
+          if (field.type === "number") input2.attr("step", "any");
         }
-        input.attr("data-field", field.key);
+        input2.attr("data-field", field.key);
         if (field.type === "checkbox") {
-          wrap.addClass("gm_field_wide gm_field_check").append($("<label>").append(input, $("<span>").text(field.label)));
+          wrap.addClass("gm_field_wide gm_field_check").append($("<label>").append(input2, $("<span>").text(field.label)));
         } else {
-          wrap.append($("<label>").text(field.label), input);
+          wrap.append($("<label>").text(field.label), input2);
         }
         editor.append(wrap);
       }
@@ -9922,28 +10150,28 @@ function createGame(host, $, notify) {
       const row = $("<div>").addClass("gm_wizard_sheet_row");
       for (const field of GM_SCHEMA[type].fields) {
         if (field.key === "description") continue;
-        let input;
+        let input2;
         if (field.type === "select") {
-          input = $("<select>").addClass("gm_input");
-          for (const opt of field.options) input.append($("<option>").val(opt).text(opt));
-          input.val(entry[field.key] ?? field.default);
+          input2 = $("<select>").addClass("gm_input");
+          for (const opt of field.options) input2.append($("<option>").val(opt).text(opt));
+          input2.val(entry[field.key] ?? field.default);
         } else if (field.type === "checkbox") {
-          input = $("<input>").attr("type", "checkbox").prop("checked", !!entry[field.key]).attr("title", field.label);
+          input2 = $("<input>").attr("type", "checkbox").prop("checked", !!entry[field.key]).attr("title", field.label);
         } else {
-          input = $("<input>").attr("type", field.type === "number" ? "number" : "text").addClass("gm_input").attr("placeholder", field.label).attr("title", field.label).val(entry[field.key] ?? "");
+          input2 = $("<input>").attr("type", field.type === "number" ? "number" : "text").addClass("gm_input").attr("placeholder", field.label).attr("title", field.label).val(entry[field.key] ?? "");
         }
-        input.on(field.type === "checkbox" ? "change" : "input", () => {
+        input2.on(field.type === "checkbox" ? "change" : "input", () => {
           if (field.type === "number") {
-            const n = parseFloat(input.val());
+            const n = parseFloat(input2.val());
             entry[field.key] = Number.isFinite(n) ? n : 0;
           } else if (field.type === "checkbox") {
-            entry[field.key] = input.prop("checked");
+            entry[field.key] = input2.prop("checked");
           } else {
-            entry[field.key] = String(input.val() ?? "");
+            entry[field.key] = String(input2.val() ?? "");
           }
           onChange();
         });
-        row.append(field.type === "checkbox" ? $("<label>").addClass("gm_sheet_check").attr("title", field.label).append(input, $("<span>").text(field.short || field.label)) : input);
+        row.append(field.type === "checkbox" ? $("<label>").addClass("gm_sheet_check").attr("title", field.label).append(input2, $("<span>").text(field.short || field.label)) : input2);
       }
       const del = iconBtn("fa-solid fa-trash");
       del.on("click", onDelete);
@@ -10019,66 +10247,6 @@ function createGame(host, $, notify) {
         ].join("\n");
       }
     });
-    function getConnectionProfiles(st = getContext2()) {
-      return st.profiles;
-    }
-    function hasConnectionProfile(st, profileId) {
-      if (!profileId) return true;
-      return getConnectionProfiles(st).some((p) => p.id === profileId);
-    }
-    function resolveConnectionProfile(st, preferredProfileId = "") {
-      const selected = st.connectionId || "";
-      if (preferredProfileId && hasConnectionProfile(st, preferredProfileId)) {
-        return preferredProfileId;
-      }
-      if (preferredProfileId) {
-        logDebug(`Requested profile '${preferredProfileId}' not found. Falling back to current profile.`);
-      }
-      if (selected && hasConnectionProfile(st, selected)) {
-        return selected;
-      }
-      return "";
-    }
-    function resolvePremasterProfile(st, premasterProfileId = "", agenticProfileId = "") {
-      const agentic = resolveConnectionProfile(st, agenticProfileId);
-      if (!premasterProfileId || !hasConnectionProfile(st, premasterProfileId)) {
-        return agentic;
-      }
-      return premasterProfileId;
-    }
-    function resolveWizardProfile(st, wizardProfileId = "", premasterProfileId = "", agenticProfileId = "") {
-      if (wizardProfileId && hasConnectionProfile(st, wizardProfileId)) {
-        return wizardProfileId;
-      }
-      return resolvePremasterProfile(st, premasterProfileId, agenticProfileId);
-    }
-    function resolveCombatProfile(st, combatProfileId = "", premasterProfileId = "", agenticProfileId = "") {
-      if (combatProfileId && hasConnectionProfile(st, combatProfileId)) {
-        return combatProfileId;
-      }
-      return resolvePremasterProfile(st, premasterProfileId, agenticProfileId);
-    }
-    function resolveDiceProfile(st, diceProfileId = "", premasterProfileId = "", agenticProfileId = "") {
-      if (diceProfileId && hasConnectionProfile(st, diceProfileId)) {
-        return diceProfileId;
-      }
-      return resolvePremasterProfile(st, premasterProfileId, agenticProfileId);
-    }
-    function resolveEnemyCreationProfile(st, enemyProfileId = "", wizardProfileId = "", premasterProfileId = "", agenticProfileId = "") {
-      if (enemyProfileId && hasConnectionProfile(st, enemyProfileId)) {
-        return enemyProfileId;
-      }
-      return resolveWizardProfile(st, wizardProfileId, premasterProfileId, agenticProfileId);
-    }
-    function sendRequestViaProfile(profileId, messages, { stream = false, onChunk } = {}) {
-      return getContext2().call("generate", { profileId, messages, stream }, onChunk);
-    }
-    var init_connectionService = __esm({
-      "util/connectionService.js"() {
-        init_context();
-        init_debug();
-      }
-    });
     function captureModalScroll(overlayId) {
       const el = document.querySelector(`#${overlayId} .gm_wizard_body`);
       if (el) saved.set(overlayId, el.scrollTop);
@@ -10097,7 +10265,7 @@ function createGame(host, $, notify) {
         saved = /* @__PURE__ */ new Map();
       }
     });
-    var PROFILE_DRAWERS, settingsUI;
+    var settingsUI;
     var init_settingsUI = __esm({
       "ui/settingsUI.js"() {
         init_context();
@@ -10107,68 +10275,7 @@ function createGame(host, $, notify) {
         init_schemas();
         init_stateManager();
         init_fx();
-        init_connectionService();
         init_confirmModal();
-        PROFILE_DRAWERS = [
-          {
-            select: "gm_profile_select",
-            setting: "connection_profile",
-            key: "agentic",
-            label: "Agentic profile",
-            icon: "fa-robot",
-            tooltip: "Connection profile used by the agentic pass (post-pass tracker / state updates)",
-            emptyText: "Same as Current",
-            warning: true
-          },
-          {
-            select: "gm_premaster_profile_select",
-            setting: "premaster_profile",
-            key: "premaster",
-            label: "Pre-master profile",
-            icon: "fa-dice",
-            tooltip: "Connection profile used by the pre-master engines (dice rolls, transactions)",
-            emptyText: "Same as Agentic"
-          },
-          {
-            select: "gm_wizard_profile_select",
-            setting: "wizard_profile",
-            key: "wizard",
-            label: "Scenario Build Wizard profile",
-            icon: "fa-wand-magic-sparkles",
-            tooltip: "Connection profile used by the Scenario Build Wizard",
-            emptyText: "Same as Pre-master"
-          },
-          // divider: renders a horizontal rule BEFORE this drawer (separates the
-          // wizard/combat profile group from the engine call profiles).
-          {
-            divider: true,
-            select: "gm_dice_profile_select",
-            setting: "dice_profile",
-            key: "dice",
-            label: "Dice Rolls profile",
-            icon: "fa-dice-d20",
-            tooltip: "Connection profile used for chance calculations (dice engine + clash resolver)",
-            emptyText: "Same as Pre-master"
-          },
-          {
-            select: "gm_enemy_profile_select",
-            setting: "enemy_creation_profile",
-            key: "enemy",
-            label: "Enemy Creation profile",
-            icon: "fa-skull",
-            tooltip: "Connection profile used to auto-generate enemy sheets from the spawn-review popup",
-            emptyText: "Same as Wizard"
-          },
-          {
-            select: "gm_combat_profile_select",
-            setting: "combat_profile",
-            key: "combat",
-            label: "Ally & Enemy AI profile",
-            icon: "fa-shield-halved",
-            tooltip: "Connection profile used to decide the character actions (ally/enemy actions)",
-            emptyText: "Same as Pre-master"
-          }
-        ];
         settingsUI = {
           init() {
             this.populatePresets();
@@ -10179,19 +10286,6 @@ function createGame(host, $, notify) {
             $("#gm_preset_save").on("click", () => this.savePreset());
             $("#gm_preset_load").on("click", () => this.loadPreset());
             $("#gm_preset_delete").on("click", () => this.deletePreset());
-            this.populateProfiles();
-            for (const def of PROFILE_DRAWERS) {
-              if (def.divider) $("#gm_profile_drawers").append($("<div>").addClass("gm_profile_divider"));
-              $("#gm_profile_drawers").append(this.buildProfileDrawer(def));
-              $(`#${def.select}`).on("change", () => {
-                extension_settings[extensionName][def.setting] = $(`#${def.select}`).val();
-                saveSettingsDebounced();
-                this.updateProfileSummaries();
-              });
-            }
-            $("#gm_profile_drawers").on("click", ".gm_drawer_header", function() {
-              $(this).closest(".gm_drawer").toggleClass("open");
-            });
             $("#gm_custom_instructions").on("click", () => this.openCustomInstructions());
           },
           // ---------- custom instructions popup ----------
@@ -10208,21 +10302,26 @@ function createGame(host, $, notify) {
             const postArea = $("<textarea>").addClass("gm_modal_textarea").val(s.custom_instructions.post || "").attr("placeholder", "Standing instructions for the POST-PASS tracker (applies state changes)...");
             s.deep_context_outlet_mode = s.deep_context_outlet_mode || "blacklist";
             s.deep_context_outlet_list = s.deep_context_outlet_list || "";
+            const filterBy = $("<select>").attr("aria-label", "Filter by").append(
+              $("<option>").val("outlet").text("Named outlets"),
+              $("<option>").val("book").text("World books")
+            ).val(s.deep_context_filter_by);
             const outletMode = $("<select>").append(
               $("<option>").val("blacklist").text("Blacklist (inject all except listed)"),
               $("<option>").val("whitelist").text("Whitelist (inject only listed)"),
               $("<option>").val("off").text("Off (no lorebooks / world books)")
             ).val(s.deep_context_outlet_mode);
-            const outletList = $("<input>").attr("type", "text").attr("placeholder", "e.g. shops, quests, npcs — comma-separated world book names").val(s.deep_context_outlet_list);
+            const outletList = $("<input>").attr("type", "text").attr("placeholder", "e.g. shops, quests, npcs — comma-separated names").val(s.deep_context_outlet_list);
             s.deep_context_wizard_show_all = !!s.deep_context_wizard_show_all;
             const wizardAll = $("<label>").addClass("gm_modal_toggle").append(
               $("<input>").attr("type", "checkbox").prop("checked", !!s.deep_context_wizard_show_all),
-              $("<span>").text("Show all to Wizard (scenario / character / enemy generation skips the book filter)")
+              $("<span>").text("Show all to Wizard (scenario / character / enemy generation skips the filter)")
             );
             const close = () => fadeOutRemove(overlay);
             const save = () => {
               s.custom_instructions.pre = String(preArea.val() || "");
               s.custom_instructions.post = String(postArea.val() || "");
+              s.deep_context_filter_by = filterBy.val();
               s.deep_context_outlet_mode = String(outletMode.val() || "blacklist");
               s.deep_context_outlet_list = String(outletList.val() || "").trim();
               s.deep_context_wizard_show_all = wizardAll.find("input").prop("checked");
@@ -10238,9 +10337,10 @@ function createGame(host, $, notify) {
               $("<label>").text("Post-pass (tracker)"),
               postArea,
               $("<label>").text("Deep context world books"),
+              filterBy,
               outletMode,
               outletList,
-              $("<div>").addClass("gm_modal_hint").text("Filter activated lore by world book name. Blacklist excludes the listed books. Whitelist includes only the listed books. Off skips all books."),
+              $("<div>").addClass("gm_modal_hint").text("Filter by outlet or book name. Outlet filtering keeps ordinary lore. Off skips all lore."),
               wizardAll,
               $("<div>").addClass("gm_modal_actions").append(
                 $("<div>").addClass("menu_button").text("Cancel").on("click", close),
@@ -10251,53 +10351,6 @@ function createGame(host, $, notify) {
             overlay.on("mousedown", (e) => {
               if (e.target === overlay[0]) close();
             });
-          },
-          // ---------- connection profiles ----------
-          // Same pattern as the Recast reference's populateConnectionDropdown():
-          // rebuild the options and select the stored value. Only ever called at
-          // startup / delayed startup refreshes — NEVER during user interaction,
-          // because touching the options while the native dropdown picker is open
-          // glitches the selection out.
-          // Builds one minimalistic drawer (tooltip header + select) for a registry entry.
-          buildProfileDrawer(def) {
-            const sel = $("<select>").attr("id", def.select);
-            return $("<div>").addClass("gm_drawer").append(
-              $("<div>").addClass("gm_drawer_header").attr("title", def.tooltip).append(
-                $("<i>").addClass(`fa-solid ${def.icon}`),
-                $("<span>").addClass("gm_drawer_title").text(def.label),
-                $("<span>").addClass("gm_drawer_value").attr("id", `gm_profile_value_${def.key}`),
-                $("<i>").addClass("fa-solid fa-chevron-down gm_drawer_chevron")
-              ),
-              $("<div>").addClass("gm_drawer_content").append(
-                $("<div>").addClass("gm_drawer_inner").append(
-                  $("<div>").addClass("gm_preset_row").append(sel)
-                )
-              )
-            );
-          },
-          populateProfiles() {
-            const s = this._settings();
-            const profiles = getConnectionProfiles();
-            for (const def of PROFILE_DRAWERS) {
-              const sel = $(`#${def.select}`).empty();
-              sel.append($("<option>").val("").text(def.emptyText));
-              for (const p of profiles) sel.append($("<option>").val(p.id).text(p.name));
-              if (!profiles.length) {
-                sel.append($("<option>").val("").text("— no Lumiverse connections —").prop("disabled", true));
-              }
-              sel.val(profiles.some((p) => p.id === s[def.setting]) ? s[def.setting] : "");
-            }
-            this.updateProfileSummaries();
-            logDebug("connection profiles populated:", profiles.map((p) => p.name));
-          },
-          // Drawer summary labels + the setup warning (no profiles at all, or any
-          // warning-marked drawer left on its "Same as ..." fallback).
-          updateProfileSummaries() {
-            for (const def of PROFILE_DRAWERS) {
-              $(`#gm_profile_value_${def.key}`).text($(`#${def.select}`).find("option:selected").text());
-            }
-            const anyFallback = PROFILE_DRAWERS.some((d) => d.warning && !$(`#${d.select}`).val());
-            $("#gm_no_profile_warning").toggle(!getConnectionProfiles().length || anyFallback);
           },
           _settings() {
             return extension_settings[extensionName];
@@ -10412,8 +10465,7 @@ function createGame(host, $, notify) {
     var characterCreator;
     var init_characterCreator = __esm({
       "ui/characterCreator.js"() {
-        init_context();
-        init_constants();
+        init_features();
         init_debug();
         init_stateManager();
         init_progression();
@@ -10449,8 +10501,9 @@ function createGame(host, $, notify) {
           onApplied: null,
           // set by the host (mainPanel): (char) => select + render
           open({ mode = "party" } = {}) {
-            const s = extension_settings[extensionName];
-            if (!s.enabled || !s.feature_character_creator) return;
+            const s = gmSettings();
+            if (!s.enabled) return gmNotify("Choose your models in settings, then enable Game Manager with the power button.", "info");
+            if (!s.feature_character_creator) return;
             this._name = "";
             this._details = "";
             this._reference = "";
@@ -10468,7 +10521,7 @@ function createGame(host, $, notify) {
           // from its brief (core/characterSpawner.js). Skips the input step; the
           // brief is kept so Refine reuses the same context.
           openWithProposal({ char, mode = "party", level = null, details = "", targetCharacterId = null, applyMode = "replace" } = {}) {
-            const s = extension_settings[extensionName];
+            const s = gmSettings();
             if (!s.enabled || !s.feature_character_creator || !char) return false;
             this._name = char.name;
             this._details = String(details || "");
@@ -10673,7 +10726,7 @@ function createGame(host, $, notify) {
             btn.addClass("disabled gm_busy").find("span").text(" Generating...");
             const char = await generateCharacterProposal(this._brief());
             if (!char) {
-              gmNotify("Character generation failed — check the connection profile.", "error");
+              gmNotify("Character generation failed — check Models by feature in settings.", "error");
               btn.removeClass("disabled gm_busy").find("span").text(" Generate");
               return;
             }
@@ -10800,14 +10853,11 @@ function createGame(host, $, notify) {
     var MAX_QUEUE, characterSpawner;
     var init_characterSpawner = __esm({
       "core/characterSpawner.js"() {
-        init_context();
-        init_constants();
         init_features();
         init_debug();
         init_stateManager();
         init_progression();
         init_characterGenerator();
-        init_connectionService();
         MAX_QUEUE = 8;
         characterSpawner = {
           _queue: [],
@@ -10849,14 +10899,11 @@ function createGame(host, $, notify) {
           // falling back to the wizard chain) and apply it directly — the review
           // popup is skipped. Fire-and-forget: nothing blocks the tracker pass.
           _autoCreateEnemy({ name, details, level }) {
-            const s = settings3();
-            const st = getContext2();
-            const profileId = resolveEnemyCreationProfile(st, s.enemy_creation_profile, s.wizard_profile, s.premaster_profile, s.connection_profile);
             (async () => {
               try {
-                const char = await generateCharacterProposal({ name, details, references: [], level, kind: "enemy", chatMessages: 10, profileId });
+                const char = await generateCharacterProposal({ name, details, references: [], level, kind: "enemy", chatMessages: 10, feature: "autoEnemy" });
                 if (!char) {
-                  gmNotify(`Could not generate a sheet for ${name} — check the Enemy Creation profile.`, "error");
+                  gmNotify(`Could not generate a sheet for ${name} — check Dynamic enemy creation in Models by feature.`, "error");
                   return;
                 }
                 const created = stateManager.addEnemy(name, char);
@@ -10891,22 +10938,20 @@ function createGame(host, $, notify) {
             if (!brief) return;
             this._busy = true;
             try {
-              const s = settings3();
-              const st = getContext2();
               const char = await generateCharacterProposal({
                 name: brief.name,
                 details: brief.details,
                 references: [],
                 level: brief.level,
                 kind: brief.kind,
-                profileId: brief.kind === "enemy" ? resolveEnemyCreationProfile(st, s.enemy_creation_profile, s.wizard_profile, s.premaster_profile, s.connection_profile) : "",
+                feature: brief.kind === "enemy" ? "spawnEnemy" : "spawnParty",
                 // The tracker brief carries no scene context of its own —
                 // give the generator a wider recent-chat window than the
                 // wizard default so it knows WHERE the character appeared.
                 chatMessages: 10
               });
               if (!char) {
-                gmNotify(`Could not generate a sheet for ${brief.name} — check the connection profile.`, "error");
+                gmNotify(`Could not generate a sheet for ${brief.name} — check Models by feature in settings.`, "error");
                 return;
               }
               const level = progression.isEnabled() ? brief.level ?? char.level ?? null : null;
@@ -10949,8 +10994,7 @@ function createGame(host, $, notify) {
             });
             chip.append(dismiss);
             chip.on("click", () => this.reviewNext());
-            const host2 = $("#gm_host");
-            (host2.length ? host2 : $("#gm_host")).append(chip);
+            $("#gm_host").append(chip);
           }
         };
       }
@@ -11385,7 +11429,7 @@ function createGame(host, $, notify) {
         }
         if (block2.type === "bonds") {
           if (!gmSettings().feature_bonds || !bondDefs(stateManager.getData()).length) continue;
-          const chat = getContext2()?.chat;
+          const chat = getContext()?.chat;
           applied += applyBondsBlock(block2.raw, now ?? Math.max(0, (chat?.length || 1) - 1));
           continue;
         }
@@ -11525,22 +11569,48 @@ function createGame(host, $, notify) {
         };
       }
     });
-    async function getPersonaDescription() {
-      return getContext2().persona?.description || "";
-    }
-    async function activateWorldInfo() {
+    async function generateFor(feature, messages, { stream = false, onChunk, parts } = {}) {
+      const host2 = getContext();
       try {
-        const entries = await getContext2().call("lore");
+        return await host2.call("generate", {
+          feature,
+          messages,
+          stream,
+          parts,
+          activeId: host2.turnConnection || host2.activeConnection()
+        }, onChunk);
+      } catch (error) {
+        if (host2.alive()) gmNotify(error.message || "Game Manager generation failed.", "error");
+        throw error;
+      }
+    }
+    var init_connectionService = __esm({
+      "util/connectionService.js"() {
+        init_context();
+        init_debug();
+      }
+    });
+    async function getPersonaDescription() {
+      return getContext().persona?.description || "";
+    }
+    async function activateWorldInfo(byBook) {
+      try {
+        const entries = await getContext().call("lore");
         const groups = /* @__PURE__ */ Object.create(null);
-        for (const { book, content } of entries) (groups[book] ||= []).push(content);
-        return { wiText: "", outletEntries: groups };
+        const plain = [];
+        for (const { book, outlet, content } of entries) {
+          const name = byBook ? book : outlet;
+          if (name) (groups[name] ||= []).push(content);
+          else plain.push(content);
+        }
+        return { wiText: plain.join("\n"), outletEntries: groups };
       } catch (e) {
         logDebug("World book activation unavailable", e.message);
         return { wiText: "", outletEntries: {} };
       }
     }
     async function buildDeepContext(_extraText = "", opts = {}) {
-      const st = getContext2();
+      const st = getContext();
       const parts = [];
       const char = st.characters?.[st.characterId];
       logDebug(`loreContext: character lookup — characterId=${st.characterId}, found=${!!char}, name=${char?.name || "(none)"}, description=${char?.description ? `${String(char.description).length} chars` : "empty"}`);
@@ -11567,7 +11637,7 @@ ${cardLines.join("\n")}`);
       let wi = "";
       let outletsText = "";
       if (outletMode !== "off" || showAll) {
-        const result = await activateWorldInfo();
+        const result = await activateWorldInfo(s.deep_context_filter_by === "book");
         wi = result.wiText;
         const list = String(s.deep_context_outlet_list || "").split(",").map((t) => t.trim().toLowerCase()).filter(Boolean);
         const kept = [];
@@ -11619,7 +11689,7 @@ ${text}
       const text = getScenarioBriefText();
       if (!text) return "";
       try {
-        const st = getContext2();
+        const st = getContext();
         return substituteParams(text, { name2Override: st.characters?.[st.characterId]?.name });
       } catch {
         return text;
@@ -11683,7 +11753,7 @@ ${text}
     function recentChatLines(count) {
       const n = Math.max(0, Math.trunc(Number(count) || 0));
       if (!n) return [];
-      const chat = Array.isArray(getContext2()?.chat) ? getContext2().chat : [];
+      const chat = Array.isArray(getContext()?.chat) ? getContext().chat : [];
       return chat.slice(-n).map((m) => `${m.is_user ? playerLabel() : charLabel(m.name)}: ${String(m.mes ?? "").slice(0, 800)}`);
     }
     async function collectContext(scenarioText, { skipCharacters = false, improvedGrounds = false } = {}) {
@@ -11935,11 +12005,8 @@ ${text}
       }
       return parsed;
     }
-    async function runSetupLLM(systemPrompt3, userContent) {
-      const s = extension_settings[extensionName];
-      const st = getContext2();
-      const profileId = resolveWizardProfile(st, s.wizard_profile, s.premaster_profile, s.connection_profile);
-      const reply = await sendRequestViaProfile(profileId, [
+    async function runSetupLLM(feature, systemPrompt3, userContent) {
+      const reply = await generateFor(feature, [
         { role: "system", content: systemPrompt3 },
         { role: "user", content: userContent }
       ]);
@@ -11981,7 +12048,7 @@ ${text}
       try {
         const card = !skipCharacters && !hasTemplate(stateManager.getData());
         const systemPrompt3 = systemPromptHeader(card) + (bondsWizard(skipCharacters) ? BONDS_RULE : "") + (chronoWizard() ? CHRONO_RULE : "") + (skipCharacters ? SKIP_CHARACTERS_RULE : "") + (improvedGrounds ? IMPROVED_GROUNDS_RULE : "");
-        const proposal = await runSetupLLM(systemPrompt3, await collectContext(scenarioText, { skipCharacters, improvedGrounds }));
+        const proposal = await runSetupLLM("wizard", systemPrompt3, await collectContext(scenarioText, { skipCharacters, improvedGrounds }));
         if (!proposal) {
           logDebug("setupWizard: malformed proposal");
           return null;
@@ -12102,7 +12169,7 @@ ${text}
       try {
         const card = !skipCharacters && !hasTemplate(stateManager.getData());
         const systemPrompt3 = refinePromptHeader(card) + (bondsWizard(skipCharacters) ? BONDS_RULE : "") + (chronoWizard() ? CHRONO_RULE : "") + (skipCharacters ? SKIP_CHARACTERS_RULE : "") + (improvedGrounds ? IMPROVED_GROUNDS_RULE : "");
-        const refined = await runSetupLLM(systemPrompt3, await collectRefineContext(proposal, feedback, scenarioText, { skipCharacters, improvedGrounds }));
+        const refined = await runSetupLLM("wizardRefine", systemPrompt3, await collectRefineContext(proposal, feedback, scenarioText, { skipCharacters, improvedGrounds }));
         if (!refined) {
           logDebug("setupWizard: malformed refined proposal");
           return null;
@@ -12326,11 +12393,8 @@ ${text}
         wireAttrs = (e) => Object.entries(e).filter(([k, v]) => k !== "id" && k !== "tid" && !((k === "always_inject" || k === "inject_description") && !v) && !(k === "description" && !v));
       }
     });
-    async function runCharLLM(systemPrompt3, userContent, name, profileOverride = "") {
-      const s = extension_settings[extensionName];
-      const st = getContext2();
-      const profileId = profileOverride && hasConnectionProfile(st, profileOverride) ? profileOverride : resolveWizardProfile(st, s.wizard_profile, s.premaster_profile, s.connection_profile);
-      const reply = await sendRequestViaProfile(profileId, [
+    async function runCharLLM(systemPrompt3, userContent, name, feature) {
+      const reply = await generateFor(feature, [
         { role: "system", content: systemPrompt3 },
         { role: "user", content: `${userContent}
 
@@ -12425,7 +12489,7 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
       const needle = String(name || "").trim().toLowerCase();
       return (stateManager.getData().enemies || []).filter((e) => e.name && String(e.name).trim().toLowerCase() !== needle && e.state?.mode !== "dead").slice(0, 3);
     }
-    async function generateCharacterProposal({ name, details, references = [], level = null, kind = "party", chatMessages = null, profileId = "", useCard = true } = {}) {
+    async function generateCharacterProposal({ name, details, references = [], level = null, kind = "party", chatMessages = null, feature = kind === "enemy" ? "enemy" : "character", useCard = true } = {}) {
       const s = extension_settings[extensionName];
       if (!s.enabled) return null;
       try {
@@ -12435,7 +12499,7 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
           ...await deepContextBlocks(details),
           ...chatBlocks(chatMessages)
         ];
-        const char = await runCharLLM(charPromptHeader(), blocks.join("\n"), name, profileId);
+        const char = await runCharLLM(charPromptHeader(), blocks.join("\n"), name, feature);
         if (char) {
           logDebug(`characterGenerator: proposal for "${name}" — ` + CHARACTER_CONTAINERS.map((k) => `${k}=${(char[k] || []).length}`).join(" "));
         }
@@ -12445,7 +12509,7 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
         return null;
       }
     }
-    async function refineCharacterProposal(char, feedback, { name, details, references = [], level = null, kind = "party", profileId = "", useCard = true } = {}) {
+    async function refineCharacterProposal(char, feedback, { name, details, references = [], level = null, kind = "party", useCard = true } = {}) {
       const s = extension_settings[extensionName];
       if (!s.enabled || !char) return null;
       try {
@@ -12461,7 +12525,7 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
           "REFINEMENT FEEDBACK:",
           String(feedback || "(none — deepen the sheet on your own judgment: richer entries, deliberate values, no filler)")
         ];
-        const refined = await runCharLLM(charRefinePromptHeader(), blocks.join("\n"), name, profileId);
+        const refined = await runCharLLM(charRefinePromptHeader(), blocks.join("\n"), name, kind === "enemy" ? "enemyRefine" : "characterRefine");
         if (refined) logDebug(`characterGenerator: refined proposal for "${name}"`);
         return refined;
       } catch (e) {
@@ -12572,12 +12636,12 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
       }, safeField, 2);
     }
     function decodeCampaign(text) {
-      const input = text.trimStart();
+      const input2 = text.trimStart();
       let doc;
       try {
-        doc = JSON.parse(input, safeField);
+        doc = JSON.parse(input2, safeField);
       } catch {
-        doc = JSON.parse(input.split("\n", 1)[0], safeField);
+        doc = JSON.parse(input2.split("\n", 1)[0], safeField);
       }
       if (doc?.format === "lumiverse-game-manager" && doc.version !== 1)
         throw new Error("Unsupported Game Manager save version.");
@@ -12609,7 +12673,7 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
     init_confirmModal();
     init_debug();
     function bindSaves(host2) {
-      const ctx = getContext2();
+      const ctx = getContext();
       $("#gm_backup").on("click", () => {
         const json = encodeCampaign(ctx.chatMetadata.game_manager);
         const a = document.createElement("a");
@@ -12653,7 +12717,7 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
         </div>
         <div id="gm_window_actions">
             <!-- Per-chat mode + feature/tab toggles (ui/chatModeDialog.js). -->
-            <div id="gm_settings_open" class="gm_window_btn" title="Settings and profiles"><i class="fa-solid fa-gear"></i></div>
+            <div id="gm_settings_open" class="gm_window_btn" title="Settings and models"><i class="fa-solid fa-gear"></i></div>
             <div id="gm_btn_mode" class="gm_window_btn" title="Chat mode — features and tabs for this chat"><i class="fa-solid fa-sliders"></i></div>
             <!-- Master on/off switch (mirrors the Enabled checkbox in settings). -->
             <div id="gm_btn_power" class="gm_window_btn" title="Extension on/off"><i class="fa-solid fa-power-off"></i></div>
@@ -12680,11 +12744,9 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
                 <i class="fa-solid fa-triangle-exclamation"></i>
                 <span>Add <code>{{gamemaster-low-priority}}</code> and <code>{{gamemaster-high-priority}}</code> to your preset. Enabling automatic tracking makes extra requests to your selected model and may incur charges.</span>
             </div>
-            <div class="gm_settings_warning gm_settings_warning_danger" id="gm_no_profile_warning" style="display:none;">
-                <i class="fa-solid fa-plug-circle-exclamation"></i>
-                <span>Agentic calls use the active connection. Choose a separate model under <b>Profiles</b> if desired.</span>
-            </div>
-
+            <button id="gm_choose_models" type="button" class="menu_button" title="Assign a saved Lumiverse connection to each AI task">
+                <i class="fa-solid fa-sliders"></i> Models by feature
+            </button>
             <hr class="sysHR" />
 
             <label class="checkbox_label" for="gm_setting_enabled" title="Master switch for every Gamemaster feature">
@@ -12727,7 +12789,7 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
                     <b>LLM</b>
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                 </div>
-                <div class="inline-drawer-content" style="display:none;">
+                <div class="inline-drawer-content">
                     <div class="gm_settings_grid">
                         <label class="checkbox_label" for="gm_setting_pre_pass" title="An LLM judges every action (rolls, transactions, warnings) instead of keyword matching">
                             <input id="gm_setting_pre_pass" type="checkbox" />
@@ -12782,7 +12844,7 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
                     <b>Features</b>
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                 </div>
-                <div class="inline-drawer-content" style="display:none;">
+                <div class="inline-drawer-content">
                     <div class="gm_field gm_field_inline gm_mode_row">
                         <label for="gm_setting_default_mode" title="Mode every chat starts with until you pick one for it in the window (sliders button). 'Custom' uses the toggles below.">Default mode</label>
                         <select id="gm_setting_default_mode" class="text_pole"></select>
@@ -12905,7 +12967,7 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
                     <b>Interface</b>
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                 </div>
-                <div class="inline-drawer-content" style="display:none;">
+                <div class="inline-drawer-content">
                     <div class="gm_settings_grid">
                         <label class="checkbox_label" for="gm_setting_open_panel">
                             <input id="gm_setting_open_panel" type="checkbox" />
@@ -12941,7 +13003,7 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
                     <b>Notifications</b>
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                 </div>
-                <div class="inline-drawer-content" style="display:none;">
+                <div class="inline-drawer-content">
                     <div class="gm_settings_grid">
                         <label class="checkbox_label" for="gm_setting_notify" title="Master switch: game-state events pop up in the status bubble above the input bar. Suppressed while edit mode is on.">
                             <input id="gm_setting_notify" type="checkbox" />
@@ -12996,7 +13058,7 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
                     <b>Sounds</b>
                     <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
                 </div>
-                <div class="inline-drawer-content" style="display:none;">
+                <div class="inline-drawer-content">
                     <div class="gm_settings_grid">
                         <label class="checkbox_label" for="gm_setting_sound" title="Synthesized dice sounds (Web Audio, no assets): a tumbling roll while the dice/combat bubbles animate, and a distinct jingle per outcome — Critical Failure, Failure, Success, Critical Success.">
                             <input id="gm_setting_sound" type="checkbox" />
@@ -13016,21 +13078,10 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
                 </div>
             </div>
 
-            <div class="inline-drawer">
-                <div class="inline-drawer-toggle inline-drawer-header">
-                    <b>Profiles</b>
-                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
-                </div>
-                <div class="inline-drawer-content">
-                    <!-- Profile drawers are generated from the PROFILE_DRAWERS registry in ui/settingsUI.js -->
-                    <div id="gm_profile_drawers"></div>
-                    <hr class="sysHR" />
-                </div>
-            </div>
-            <hr class="sysHR" />
         </div>
     </div>
-</div>`;
+</div>
+`;
     init_context();
     init_context();
     init_context();
@@ -15941,8 +15992,8 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
       else delete all[kind];
       return all;
     }
-    function sanitizeRulesets(input) {
-      const src = input && typeof input === "object" && !Array.isArray(input) ? input : null;
+    function sanitizeRulesets(input2) {
+      const src = input2 && typeof input2 === "object" && !Array.isArray(input2) ? input2 : null;
       if (!src) return null;
       const plain = (v) => typeof v === "string" ? v.slice(0, 200) : typeof v === "number" && Number.isFinite(v) || typeof v === "boolean" ? v : void 0;
       const out = {};
@@ -16039,7 +16090,7 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
       auto_update: true,
       // Parse AI tool-tags (change_values etc.) on received messages. Off while the system is a placeholder.
       debug_mode: false,
-      open_panel_on_start: false,
+      open_panel_on_start: true,
       feature_bubble_button: false,
       // Mobile-friendly floating bubble that toggles the panel (fades into a ghost when unused).
       bubble_pos: { x: null, y: null },
@@ -16158,18 +16209,6 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
       char_label: "Narrator",
       presets: structuredClone(defaultPresets),
       active_preset: "Default Preset",
-      connection_profile: "",
-      // Connection profile id for the extension's own AI calls ("" = same as current connection).
-      premaster_profile: "",
-      // Connection profile id for pre-master calls (dice rolls / transactions). "" = same as connection_profile.
-      wizard_profile: "",
-      // Connection profile id for the scenario build wizard (less agentic). "" = same as premaster chain.
-      combat_profile: "",
-      // Connection profile id for the combat AI passes (ally/enemy actions). "" = same as premaster chain.
-      dice_profile: "",
-      // Connection profile id for chance calculations (dice rolls). "" = same as premaster chain.
-      enemy_creation_profile: "",
-      // Connection profile id for automatic enemy generation (spawn-review popup flow). "" = same as wizard chain.
       dynamic_enemy_creation: false,
       // When on, tracker-detected enemies are auto-generated and injected — no review popup (requires Spawn review).
       edit_mode: false,
@@ -16215,6 +16254,7 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
     async function loadSettings() {
       extension_settings[extensionName] = extension_settings[extensionName] || {};
       const s = extension_settings[extensionName];
+      s.deep_context_filter_by ??= s.deep_context_outlet_mode ? "book" : "outlet";
       for (const [key, value] of Object.entries(defaultSettings)) {
         if (s[key] === void 0) {
           s[key] = typeof value === "object" ? structuredClone(value) : value;
@@ -16241,7 +16281,7 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
       extension_settings[extensionName][key] = $(`#${id}`).prop("checked");
       saveSettingsDebounced();
       if (OVERRIDABLE_KEYS.includes(key)) stateManager.emitChange("features");
-      else if (["pre_pass", "router_heat", "ui_quick_button", "ui_router_button"].includes(key)) document.dispatchEvent(new Event("gm:inputbar"));
+      else if (["enabled", "pre_pass", "router_heat", "ui_quick_button", "ui_router_button"].includes(key)) document.dispatchEvent(new Event("gm:inputbar"));
     }
     function refreshFeatureUI() {
       const s = extension_settings[extensionName];
@@ -16302,7 +16342,7 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
     var MAX_SNAPSHOTS = 8;
     var MAX_SWIPE_VERSIONS = 10;
     function store() {
-      const st = getContext2();
+      const st = getContext();
       if (!st?.chatMetadata) return null;
       const gm = st.chatMetadata.game_manager = st.chatMetadata.game_manager || {};
       gm.snapshots = gm.snapshots || {};
@@ -16310,7 +16350,7 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
     }
     function persist() {
       try {
-        getContext2().saveMetadata();
+        getContext().saveMetadata();
       } catch (e) {
         console.error("[Game Manager] snapshot saveMetadata failed:", e);
       }
@@ -16343,7 +16383,7 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
       return true;
     }
     function restoreSnapshot(mesId) {
-      const st = getContext2();
+      const st = getContext();
       const gm = store();
       if (!gm) return false;
       const key = String(mesId);
@@ -16369,7 +16409,7 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
       return !!snap.state;
     }
     function restoreNewestFrom(minId) {
-      const st = getContext2();
+      const st = getContext();
       const gm = store();
       if (!gm) return false;
       const ids = Object.keys(gm.snapshots).map(Number).sort((a, b) => b - a);
@@ -16410,7 +16450,7 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
     }
     var _chatShadow = null;
     function noteChat() {
-      const chat = getContext2()?.chat;
+      const chat = getContext()?.chat;
       _chatShadow = Array.isArray(chat) ? chat.slice() : null;
     }
     function deletePlan(prev, now, snapshotIds) {
@@ -16440,7 +16480,7 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
       return { mode: "middle", remap, drop };
     }
     function restoreLastDeleted() {
-      const st = getContext2();
+      const st = getContext();
       const gm = store();
       const prev = _chatShadow;
       noteChat();
@@ -16669,25 +16709,25 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
     }
     function optionControl(opt, value, onSet) {
       const current = value ?? opt.default;
-      let input;
+      let input2;
       if (opt.type === "select") {
-        input = $("<select>").addClass("text_pole");
-        for (const [v, l] of opt.choices || []) input.append($("<option>").val(v).text(l));
-        input.val(String(current));
-        input.on("change", () => onSet(input.val() === String(opt.default) ? "" : input.val()));
+        input2 = $("<select>").addClass("text_pole");
+        for (const [v, l] of opt.choices || []) input2.append($("<option>").val(v).text(l));
+        input2.val(String(current));
+        input2.on("change", () => onSet(input2.val() === String(opt.default) ? "" : input2.val()));
       } else if (opt.type === "number") {
-        input = $("<input>").addClass("text_pole").attr({ type: "number", min: opt.min, max: opt.max, step: 1 }).val(current);
-        input.on("change", () => {
-          const n = Math.trunc(Number(input.val()));
+        input2 = $("<input>").addClass("text_pole").attr({ type: "number", min: opt.min, max: opt.max, step: 1 }).val(current);
+        input2.on("change", () => {
+          const n = Math.trunc(Number(input2.val()));
           if (!Number.isFinite(n)) return onSet("");
           const clamped = Math.max(opt.min ?? n, Math.min(opt.max ?? n, n));
           onSet(clamped === opt.default ? "" : clamped);
         });
       } else {
-        input = $("<input>").addClass("text_pole").attr({ type: "text", placeholder: String(opt.default ?? "") }).val(value ?? "");
-        input.on("change", () => onSet(String(input.val()).trim()));
+        input2 = $("<input>").addClass("text_pole").attr({ type: "text", placeholder: String(opt.default ?? "") }).val(value ?? "");
+        input2.on("change", () => onSet(String(input2.val()).trim()));
       }
-      const row = $("<div>").addClass("gm_field gm_field_inline").append($("<label>").text(opt.label), input);
+      const row = $("<div>").addClass("gm_field gm_field_inline").append($("<label>").text(opt.label), input2);
       return opt.hint ? $("<div>").append(row, descLine(opt.hint)) : row;
     }
     function moduleOptions(moduleId, opts) {
@@ -16975,8 +17015,6 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
     init_cardTemplates();
     init_resourceScaler();
     init_characterGenerator();
-    init_context();
-    init_constants();
     init_features();
     init_debug();
     init_stateManager();
@@ -17091,7 +17129,7 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
         return char.skillTree;
       },
       // ---------- generation ----------
-      // Generates the NEXT 3-tier segment via the wizard-profile LLM. Returns
+      // Generates the next six-tier segment. Returns
       // the new nodes or null on failure. `userWish` is the player's optional
       // "want anything in specific?" input (also used as refine feedback).
       async generateSegment(charId, userWish = "", previousSegment = null) {
@@ -17160,9 +17198,7 @@ ${wish}`);
         }
         userParts.push("Reminder: whatever else you write, deliver the nodes inside <skilltree>...</skilltree> — that block is what the system reads.");
         try {
-          const st = getContext2();
-          const profileId = resolveWizardProfile(st, s.wizard_profile, s.premaster_profile, s.connection_profile);
-          const reply = await sendRequestViaProfile(profileId, [
+          const reply = await generateFor(previousSegment ? "skillsRefine" : "skills", [
             { role: "system", content: systemPrompt3 },
             { role: "user", content: userParts.join("\n\n") }
           ]);
@@ -17823,7 +17859,7 @@ ${wish}`);
           generate.addClass("disabled gm_busy").find("span").text(" Generating...");
           const nodes = await skillTree.generateSegment(char.id, String(textarea.val() || ""));
           if (!nodes) {
-            gmNotify("Skill tree generation failed — check the connection profile.", "error");
+            gmNotify("Skill tree generation failed — check Models by feature in settings.", "error");
             generate.removeClass("disabled").find("span").text(" Generate");
             return;
           }
@@ -18087,7 +18123,6 @@ ${wish}`);
     init_constants();
     init_debug();
     init_context();
-    init_context();
     init_constants();
     init_features();
     init_debug();
@@ -18105,7 +18140,7 @@ ${wish}`);
     var RETRY_INTERVAL_MS = 250;
     var RETRY_TIMEOUT_MS = 2e4;
     function findActionMessage(action = null) {
-      const chat = getContext2()?.chat;
+      const chat = getContext()?.chat;
       if (!Array.isArray(chat)) return null;
       for (let i = chat.length - 1; i >= 0; i--) {
         const m = chat[i];
@@ -18116,7 +18151,7 @@ ${wish}`);
       return null;
     }
     function recentMessages(max = 8) {
-      const chat = getContext2()?.chat;
+      const chat = getContext()?.chat;
       const arr = Array.isArray(chat) ? chat.slice(-max) : [];
       if (arr.length && arr[arr.length - 1]?.is_user) arr.pop();
       return arr;
@@ -18131,7 +18166,7 @@ ${wish}`);
     }
     function saveChatBestEffort() {
       try {
-        getContext2()?.saveChat();
+        getContext()?.saveChat();
       } catch {
       }
     }
@@ -18179,7 +18214,7 @@ ${wish}`);
       const id = Number(mesId);
       if (!Number.isFinite(id)) return false;
       const write = () => {
-        const m = getContext2()?.chat?.[id];
+        const m = getContext()?.chat?.[id];
         if (!m) return false;
         m[key] = value;
         return true;
@@ -18204,7 +18239,7 @@ ${wish}`);
       restorers.add(fn);
     }
     function wrapper(index) {
-      const { chat, dom } = getContext2();
+      const { chat, dom } = getContext();
       const msg = chat[index];
       if (!msg) return;
       const current = mounts.get(msg.id);
@@ -18226,7 +18261,7 @@ ${wish}`);
       if (parent) callback(parent);
     }
     function restore() {
-      const { chat, dom } = getContext2();
+      const { chat, dom } = getContext();
       const indices = new Map(chat.map((m, i) => [m.id, i]));
       for (const [id, root] of mounts) {
         if (!indices.has(id)) {
@@ -18255,11 +18290,11 @@ ${wish}`);
     function cleanupAttachments() {
       observer?.disconnect();
       clearTimeout(timer);
-      for (const el of mounts.values()) getContext2().dom.uninject(el);
+      for (const el of mounts.values()) getContext().dom.uninject(el);
       mounts.clear();
     }
     function personaName() {
-      return String(getContext2()?.name1 || "").trim() || "the player";
+      return String(getContext()?.name1 || "").trim() || "the player";
     }
     function placementOn() {
       const s = gmSettings();
@@ -18269,7 +18304,7 @@ ${wish}`);
     }
     function attachBondLines(now, exchangeText) {
       try {
-        const msg = getContext2()?.chat?.[now];
+        const msg = getContext()?.chat?.[now];
         if (!msg || msg.is_user) return;
         const parts = [];
         const ids = [];
@@ -18299,7 +18334,7 @@ ${wish}`);
     }
     function bondLines() {
       if (!placementOn()) return [];
-      return getContext2().chat.flatMap((m) => {
+      return getContext().chat.flatMap((m) => {
         const text = !m.is_user && m.gm_bond?.[String(m.swipe_id ?? 0)];
         return text ? [[m.id, text]] : [];
       });
@@ -18364,7 +18399,7 @@ ${wish}`);
       _target = null;
       _lines = [];
       if (id === null || !attachOn()) return;
-      const msg = getContext2()?.chat?.[id];
+      const msg = getContext()?.chat?.[id];
       if (!msg || msg.is_user) return;
       const log = msg.gm_log && typeof msg.gm_log === "object" ? { ...msg.gm_log } : {};
       const swipe = String(msg.swipe_id ?? 0);
@@ -18410,14 +18445,31 @@ ${wish}`);
       if (!msg?.gm_log && !mesEl.querySelector(".gm_msg_log")) return;
       renderInto2(mesEl, msg);
     });
-    var composerInput = () => document.querySelector('textarea[name="chat-message"]');
-    var composerAnchor = () => document.querySelector('[data-spindle-mount="chat_composer_above"]')?.parentElement || composerInput();
-    function commitDraft(ta) {
-      const value = ta.value;
-      ta.value = "";
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(ta, value);
-      ta.dispatchEvent(new Event("input", { bubbles: true }));
-      ta.setSelectionRange(value.length, value.length);
+    init_context();
+    var input = () => document.querySelector('textarea[name="chat-message"]');
+    var composerAnchor = () => document.querySelector('[data-spindle-mount="chat_composer_above"]')?.parentElement || input();
+    function currentComposer() {
+      const ctx = getContext();
+      if (!ctx?.alive()) return {};
+      const state = ctx.composer?.getState();
+      if (state?.mounted && state.chatId === ctx.chatId) return { api: ctx.composer, text: state.text };
+      if (!ctx.composer && input()) return { element: input(), text: input().value };
+      return {};
+    }
+    function changeDraft(edit) {
+      const { api, element, text } = currentComposer();
+      if (!api && !element) return;
+      const next = edit(text || "");
+      if (next == null || next === text) return;
+      if (api) {
+        api.setText(next);
+        api.focus();
+        return;
+      }
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(element, next);
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+      element.setSelectionRange(next.length, next.length);
+      element.focus();
     }
     var StatusBubble = class {
       constructor() {
@@ -18713,7 +18765,7 @@ ${wish}`);
       return lines.length === 1 ? `<${tag}>${lines[0]}</${tag}>` : block(tag, "", lines);
     }
     function personaName2() {
-      return String(getContext2()?.name1 || "").trim() || "the player";
+      return String(getContext()?.name1 || "").trim() || "the player";
     }
     function queueHigh(xmlBlock) {
       if (!xmlBlock) return;
@@ -20073,7 +20125,7 @@ ${deep}
       if (custom) {
         let rendered2 = custom;
         try {
-          const st = getContext2();
+          const st = getContext();
           const charName = st.characters?.[st.characterId]?.name;
           rendered2 = substituteParams(rendered2, { name2Override: charName });
         } catch (e) {
@@ -20101,14 +20153,22 @@ ${rendered2}
         _prevRaw = _lastRaw;
         _lastRaw = "";
         _lastRawTs = 0;
-        const st = getContext2();
-        const profileId = resolvePremasterProfile(st, s.premaster_profile, s.connection_profile);
-        logDebug(`[GM DIAG] runPrePass: calling pre-master profile='${profileId || "<same-as-current>"}'`);
         const messages = [
           { role: "system", content: await buildSystemContent(playerAction) },
           { role: "user", content: await collectContext2(playerAction) }
         ];
-        const reply = await sendRequestViaProfile(profileId, messages);
+        const reply = await generateFor("router", messages, { parts: {
+          rewrite: s.feature_rewrite,
+          suggest: s.feature_skill_suggest,
+          rollPlan: s.feature_dice,
+          allyPlan: s.feature_combat && s.feature_ally_ai && !s.combat_legacy,
+          battlePlan: s.feature_combat,
+          contestPlan: s.feature_combat && enabledContestKinds(getContestRulesets()).some((k) => k !== "clash"),
+          notes: s.feature_injection,
+          transactions: s.feature_transactions,
+          preWarnings: s.feature_warnings,
+          relevance: s.feature_injection
+        } });
         logDebug(`[GM DIAG] runPrePass raw reply (${String(reply || "").length} chars):`, String(reply || "").slice(0, 400));
         const raw = String(reply || "").slice(0, 4e3);
         _lastRaw = raw;
@@ -20145,7 +20205,7 @@ ${rendered2}
         return _lastRaw;
       }
       try {
-        const chat = getContext2()?.chat;
+        const chat = getContext()?.chat;
         if (Array.isArray(chat)) {
           for (let i = chat.length - 1; i >= 0; i--) {
             const m = chat[i];
@@ -20271,8 +20331,7 @@ ${rendered2}
       const d = stateManager.getData();
       if (!(d.enemies || []).length) return null;
       try {
-        const st = getContext2();
-        const profileId = resolveCombatProfile(st, s.combat_profile, s.premaster_profile, s.connection_profile);
+        const st = getContext();
         let systemContent = systemPrompt(playerAction);
         const brief = scenarioBriefBlock();
         if (brief) systemContent += `
@@ -20305,7 +20364,7 @@ ${rendered2}
           { role: "system", content: systemContent },
           { role: "user", content: collectContext3(maxActions, playerAction) }
         ];
-        const reply = await sendRequestViaProfile(profileId, messages);
+        const reply = await generateFor("enemyAI", messages);
         const actions = parseEnemyActions(reply || "");
         if (actions === null) {
           logDebug("enemyAI: no usable actions in reply — caller will fall back to generic attacks");
@@ -20855,12 +20914,11 @@ ${rendered2}
         "Reminder: deliver the groups inside <clashes>...</clashes>, every tier with its <effect/> tags — that block is what the system reads."
       ].join("\n");
     }
-    async function adjudicateRound({ playerAction = "", partyActions = [], enemyActions = [], stakes = "Health", dice = null, shape = null, stateLines = [], untracked = [], bystanders = [], rules = [], opts = {}, onStream = null } = {}) {
+    async function adjudicateRound({ kind = "clash", playerAction = "", partyActions = [], enemyActions = [], stakes = "Health", dice = null, shape = null, stateLines = [], untracked = [], bystanders = [], rules = [], opts = {}, onStream = null } = {}) {
       const s = gmSettings();
       if (!partyActions.length && !enemyActions.length) return null;
       try {
-        const st = getContext2();
-        const profileId = resolveDiceProfile(st, s.dice_profile, s.premaster_profile, s.connection_profile);
+        const st = getContext();
         let systemContent = systemPrompt2(stakes, dice, shape, { rules, hasState: stateLines.length > 0, opts });
         const brief = scenarioBriefBlock();
         if (brief) systemContent += `
@@ -20894,7 +20952,7 @@ ${rendered2}
           { role: "user", content: collectContext4(partyActions, enemyActions, stateLines, untracked, bystanders) }
         ];
         let streamed = "";
-        const reply = await sendRequestViaProfile(profileId, messages, {
+        const reply = await generateFor(kind + "Oracle", messages, {
           stream: !!onStream,
           onChunk: (partial) => {
             streamed = partial;
@@ -21119,12 +21177,11 @@ ${rendered2}
         "Reminder: deliver the actions inside <enemy_actions>...</enemy_actions> — that block is what the system reads."
       ].join("\n");
     }
-    async function runOpposition({ shape, rivals = [], stateLines = [], maxActions = 6 } = {}) {
+    async function runOpposition({ kind, shape, rivals = [], stateLines = [], maxActions = 6 } = {}) {
       const s = gmSettings();
       if (!rivals.length) return [];
       try {
-        const st = getContext2();
-        const profileId = resolveCombatProfile(st, s.combat_profile, s.premaster_profile, s.connection_profile);
+        const st = getContext();
         let systemContent = oppositionPrompt(shape);
         const brief = scenarioBriefBlock();
         if (brief) systemContent += `
@@ -21145,7 +21202,7 @@ ${brief}`;
 ${rendered2}
 </custom>`;
         }
-        const reply = await sendRequestViaProfile(profileId, [
+        const reply = await generateFor(kind + "Opposition", [
           { role: "system", content: systemContent },
           { role: "user", content: oppositionContext(shape, rivals, stateLines, maxActions) }
         ]);
@@ -21404,7 +21461,7 @@ ${rendered2}
     }
     var _lastLedger = { userMsgId: -1, post: "" };
     function contestLedgerFor(aiMsgId) {
-      const chat = getContext2()?.chat || [];
+      const chat = getContext()?.chat || [];
       for (let i = Math.min(Number(aiMsgId), chat.length - 1); i >= 0; i--) {
         const m = chat[i];
         if (!m?.is_user) continue;
@@ -21540,7 +21597,7 @@ ${rendered2}
         } else {
           const rivals = shape.opposition ? activeRivals(contest) : [];
           fallback = () => rivalBrainRaw(kind, rivals, ctx, maxActions);
-          enemyRaw = !rivals.length ? [] : brains ? fallback() : await runOpposition({ shape, rivals, stateLines, maxActions });
+          enemyRaw = !rivals.length ? [] : brains ? fallback() : await runOpposition({ kind, shape, rivals, stateLines, maxActions });
         }
         const enemyActions = buildEnemyActions(enemyRaw, fallback);
         bubble.addEnemyActions(enemyActions);
@@ -21550,6 +21607,7 @@ ${rendered2}
           return gs;
         };
         let groups = await adjudicateRound({
+          kind,
           playerAction: action,
           partyActions,
           enemyActions,
@@ -21720,7 +21778,7 @@ ${rendered2}
       return parts.join("\n");
     }
     function collectRecentMessages() {
-      const chat = getContext2()?.chat;
+      const chat = getContext()?.chat;
       if (!Array.isArray(chat)) return [];
       return chat.slice(-MAX_CONTEXT_MESSAGES5).map((m) => ({
         role: m.is_user ? playerLabel() : charLabel(m.name),
@@ -21920,7 +21978,7 @@ ${rendered2}
       let custom = String(s.custom_instructions?.post || "").trim();
       if (custom) {
         try {
-          const st = getContext2();
+          const st = getContext();
           const charName = st.characters?.[st.characterId]?.name;
           custom = substituteParams(custom, { name2Override: charName });
         } catch (e) {
@@ -21978,7 +22036,7 @@ ${custom}
         return 0;
       }
       _running = true;
-      const st = getContext2();
+      const st = getContext();
       const now = mesId ?? Math.max(0, (st.chat?.length || 1) - 1);
       beginMessageLog(now);
       try {
@@ -21997,11 +22055,32 @@ ${m.text}`).join("\n"));
           { role: "system", content: await buildSystemPrompt(exchange, { contest }) },
           { role: "user", content: buildUserPrompt(exchange, history, present, contest) }
         ];
-        const reply = await sendRequestViaProfile(resolveConnectionProfile(st, s.connection_profile), messages);
+        const reply = await generateFor(reason === "manual" ? "manual" : "tracker", messages, { parts: {
+          resources: true,
+          attributes: true,
+          traits: true,
+          transfers: true,
+          renames: true,
+          knockout: true,
+          threads: true,
+          inventory: containerEnabled("inventory"),
+          useSkills: containerEnabled("skills"),
+          custom: containerEnabled("custom"),
+          statuses: containerEnabled("statuses"),
+          warnings: s.feature_warnings,
+          progression: progression.isEnabled(),
+          death: s.feature_death !== false,
+          enemies: s.feature_enemies,
+          rotation: s.feature_roster_rotation,
+          bonds: bondsOn(),
+          clock: chronoOn(),
+          heat: routerHeatOn(),
+          recruits: s.feature_character_creator && s.feature_spawn_review
+        } });
         const blocks = parseToolBlocks(reply || "");
         logDebug(`[GM DIAG] agent pass (${reason}): reply length=${(reply || "").length}; parsed ${blocks.length} block(s): ` + (blocks.map((b) => `${b.type} [char=${b.char ?? "-"}] actions=${b.actions.length}`).join(" | ") || "NONE"));
         logDebug("[GM DIAG] agent pass raw reply:", reply);
-        const st2 = getContext2();
+        const st2 = getContext();
         const snapId = mesId ?? Math.max(0, st2.chat.length - 1);
         let applied = 0;
         if (blocks.length) {
@@ -22040,7 +22119,7 @@ ${m.text}`).join("\n"));
       return !!(s.enabled && s.auto_update);
     }
     async function manualRun() {
-      const st = getContext2();
+      const st = getContext();
       if (!updatesEnabled()) {
         logDebug("manual run skipped — agentic updates disabled");
         return 0;
@@ -22057,7 +22136,7 @@ ${m.text}`).join("\n"));
       return runAgentPass("manual", mesId);
     }
     async function handlePostTurn(id) {
-      const { chat } = getContext2();
+      const { chat } = getContext();
       const msg = chat[id];
       if (!updatesEnabled() || chat.length < 2 || !msg || msg.is_user || msg.is_system) return;
       if (msg.gm_quick && Number(msg.swipe_id ?? 0) === Number(msg.gm_quick.swipe ?? 0)) return;
@@ -22073,7 +22152,7 @@ ${m.text}`).join("\n"));
     async function _fromUpload(key) {
       const file = stateManager.getCharacters().find((c) => String(c.name).toLowerCase() === key)?.avatarFile;
       if (!/^gm-[a-f0-9-]+$/.test(file)) return null;
-      const url = await getContext2().call("portraitRead", { file });
+      const url = await getContext().call("portraitRead", { file });
       return url ? { url, fullUrl: url, source: "upload" } : null;
     }
     function _findNameIndex(key, names) {
@@ -22106,10 +22185,10 @@ ${m.text}`).join("\n"));
       return { url, fullUrl: url, source };
     }
     function _fromCharacter(key) {
-      return cardImage(key, getContext2().portraits, "character");
+      return cardImage(key, getContext().portraits, "character");
     }
     function _fromPersona(key) {
-      return cardImage(key, getContext2().personas, "persona");
+      return cardImage(key, getContext().personas, "persona");
     }
     async function resolveAvatar(name) {
       const key = String(name ?? "").toLowerCase();
@@ -22199,10 +22278,10 @@ ${m.text}`).join("\n"));
       canvas.height = Math.max(1, Math.round(image.height * scale));
       canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
       image.close();
-      return getContext2().call("portraitSave", { data: canvas.toDataURL("image/jpeg", 0.86) });
+      return getContext().call("portraitSave", { data: canvas.toDataURL("image/jpeg", 0.86) });
     }
     async function deleteCharacterAvatar(file) {
-      if (/^gm-[a-f0-9-]+$/.test(file)) await getContext2().call("portraitDelete", { file });
+      if (/^gm-[a-f0-9-]+$/.test(file)) await getContext().call("portraitDelete", { file });
     }
     init_fx();
     init_settingsUI();
@@ -22351,7 +22430,7 @@ ${m.text}`).join("\n"));
     };
     init_context();
     init_context();
-    init_constants();
+    init_features();
     init_debug();
     init_setupWizard();
     init_scenarioBrief();
@@ -22378,7 +22457,7 @@ ${m.text}`).join("\n"));
       // ---------- crash-safe session (chat metadata mirror) ----------
       _sessionSave() {
         try {
-          const st = getContext2();
+          const st = getContext();
           if (!st?.chatMetadata) return;
           const gm = st.chatMetadata.game_manager = st.chatMetadata.game_manager || {};
           gm.wizard = {
@@ -22401,7 +22480,7 @@ ${m.text}`).join("\n"));
       },
       _sessionLoad() {
         try {
-          const saved2 = getContext2()?.chatMetadata?.game_manager?.wizard;
+          const saved2 = getContext()?.chatMetadata?.game_manager?.wizard;
           if (!saved2 || typeof saved2 !== "object") return null;
           const p = saved2.proposal;
           if (p && (!Array.isArray(p.party) || !Array.isArray(p.roster) || !Array.isArray(p.sharedResources) || !Array.isArray(p.custom) || !Array.isArray(p.warnings))) {
@@ -22416,7 +22495,7 @@ ${m.text}`).join("\n"));
       _sessionClear() {
         clearTimeout(this._persistTimer);
         try {
-          const st = getContext2();
+          const st = getContext();
           if (st?.chatMetadata?.game_manager?.wizard) {
             delete st.chatMetadata.game_manager.wizard;
             st.saveMetadata();
@@ -22426,8 +22505,9 @@ ${m.text}`).join("\n"));
         }
       },
       open() {
-        const s = extension_settings[extensionName];
-        if (!s.enabled || !s.feature_setup_wizard) return;
+        const s = gmSettings();
+        if (!s.enabled) return gmNotify("Choose your models in settings, then enable Game Manager with the power button.", "info");
+        if (!s.feature_setup_wizard) return;
         this._proposal = null;
         this._scenario = "";
         this._refinements = 0;
@@ -22495,7 +22575,7 @@ ${m.text}`).join("\n"));
       },
       // ---------- step 1: scenario input ----------
       _renderInput() {
-        const s = extension_settings[extensionName];
+        const s = gmSettings();
         const modal = this._overlay();
         this._header(modal, "Scenario Setup");
         const body2 = $("<div>").addClass("gm_wizard_body");
@@ -22545,7 +22625,7 @@ ${m.text}`).join("\n"));
           this._scenario = String(ta.val() || "").trim();
           const proposal = await generateProposal(this._scenario, { skipCharacters: !!this._skipCharacters, improvedGrounds: !!this._improvedGrounds });
           if (!proposal) {
-            gmNotify("Setup generation failed — check the connection profile.", "error");
+            gmNotify("Setup generation failed — check Models by feature in settings.", "error");
             generate.removeClass("disabled gm_busy").find("span").text(" Generate Setup");
             return;
           }
@@ -22840,13 +22920,13 @@ ${m.text}`).join("\n"));
           const prog = p.progression;
           const row = $("<div>").addClass("gm_wizard_compact");
           const num = (key, title, min, step) => {
-            const input = $("<input>").addClass("gm_input gm_prog_input").attr({ type: "number", min: String(min), step: String(step), title }).val(prog[key]);
-            input.on("input", () => {
-              const n = Number(input.val());
+            const input2 = $("<input>").addClass("gm_input gm_prog_input").attr({ type: "number", min: String(min), step: String(step), title }).val(prog[key]);
+            input2.on("input", () => {
+              const n = Number(input2.val());
               if (Number.isFinite(n)) prog[key] = n;
               this._sessionQueue();
             });
-            return input;
+            return input2;
           };
           const enabled2 = $("<input>").attr("type", "checkbox").prop("checked", prog.enabled !== false).attr("title", "Enabled for this scenario");
           enabled2.on("change", () => {
@@ -23060,7 +23140,7 @@ ${m.text}`).join("\n"));
       });
     }
     init_characterView();
-    var nowIdx = () => Math.max(0, (getContext2()?.chat?.length || 1) - 1);
+    var nowIdx = () => Math.max(0, (getContext()?.chat?.length || 1) - 1);
     function bondsVisible() {
       return !!gmSettings().feature_bonds;
     }
@@ -23102,9 +23182,9 @@ ${m.text}`).join("\n"));
         row.append($("<span>").addClass("gm_bond_name").text(def.name));
         row.append($("<div>").addClass("gm_bond_track").append($("<div>").addClass("gm_bond_fill").css("width", `${v}%`)));
         if (edit) {
-          const input = $("<input>").addClass("gm_input gm_bond_value").attr({ type: "number", min: 0, max: 100 }).val(v);
-          input.on("change", () => stateManager.setBondValue(char.id, def.id, input.val()));
-          row.append(input);
+          const input2 = $("<input>").addClass("gm_input gm_bond_value").attr({ type: "number", min: 0, max: 100 }).val(v);
+          input2.on("change", () => stateManager.setBondValue(char.id, def.id, input2.val()));
+          row.append(input2);
         } else {
           row.append($("<span>").addClass("gm_bond_value_text").text(v));
         }
@@ -23158,13 +23238,13 @@ ${m.text}`).join("\n"));
         return Math.min(hi, Math.max(lo, Math.round((Number.isFinite(n) ? n : 0) * f) / f));
       };
       const field = (label, title, value, lo, hi, step2, onSet, dec = 0) => {
-        const input = $("<input>").addClass("gm_input gm_bond_start").attr({ type: "number", min: lo, max: hi, step: step2, title }).val(value);
-        input.on("change", () => {
-          const v = num(input.val(), lo, hi, dec);
-          input.val(v);
+        const input2 = $("<input>").addClass("gm_input gm_bond_start").attr({ type: "number", min: lo, max: hi, step: step2, title }).val(value);
+        input2.on("change", () => {
+          const v = num(input2.val(), lo, hi, dec);
+          input2.val(v);
           onSet(v);
         });
-        return $("<label>").addClass("gm_bond_field").attr("title", title).append($("<span>").text(label), input);
+        return $("<label>").addClass("gm_bond_field").attr("title", title).append($("<span>").text(label), input2);
       };
       const renderList = () => {
         list.empty();
@@ -23362,8 +23442,8 @@ ${m.text}`).join("\n"));
           _optsOpen = opts.prop("open");
         }).append($("<summary>").append($("<i>").addClass("fa-solid fa-sliders"), " Options"));
         const box = (key, text, title, disabled = false) => {
-          const input = $("<input>").attr("type", "checkbox").prop({ checked: !!cfg[key], disabled }).on("change", () => stateManager.setChronoOptions({ [key]: input.prop("checked") }));
-          return $("<label>").addClass("checkbox_label gm_time_opt").toggleClass("gm_time_opt_off", disabled).attr("title", title || text).append(input, $("<span>").text(text));
+          const input2 = $("<input>").attr("type", "checkbox").prop({ checked: !!cfg[key], disabled }).on("change", () => stateManager.setChronoOptions({ [key]: input2.prop("checked") }));
+          return $("<label>").addClass("checkbox_label gm_time_opt").toggleClass("gm_time_opt_off", disabled).attr("title", title || text).append(input2, $("<span>").text(text));
         };
         const group = (title, ...rows) => $("<div>").addClass("gm_time_opt_group").append($("<div>").addClass("gm_time_opt_title").text(title), ...rows);
         opts.append($("<div>").addClass("gm_time_opt_body").append(
@@ -23464,9 +23544,9 @@ ${m.text}`).join("\n"));
     function planEditor(p) {
       const row = $("<div>").addClass("gm_entry_row gm_time_plan gm_time_plan_edit");
       const field = (key, placeholder) => {
-        const input = $("<input>").addClass("gm_input").attr({ placeholder, title: placeholder }).val(p[key] ?? "");
-        input.on("change", () => stateManager.editPlan(p.id, { [key]: input.val() }));
-        return input;
+        const input2 = $("<input>").addClass("gm_input").attr({ placeholder, title: placeholder }).val(p[key] ?? "");
+        input2.on("change", () => stateManager.editPlan(p.id, { [key]: input2.val() }));
+        return input2;
       };
       const actions = $("<div>").addClass("gm_entry_actions").append(
         iconBtn("fa-solid fa-check").attr("title", "Kept (it happened)").on("click", () => stateManager.resolvePlan(p.id, "kept", SILENT)),
@@ -23535,6 +23615,8 @@ ${m.text}`).join("\n"));
         $("#gm_btn_power").on("click", () => this.toggleEnabled());
         $("#gm_btn_mode").on("click", () => openChatModeDialog());
         $("#gm_btn_rerun").on("click", async () => {
+          const s = gmSettings();
+          if (!s.enabled || !s.auto_update) return gmNotify("Enable Game Manager and automatic updates to rerun tracking.", "info");
           gmNotify("Running agent pass...", "info");
           const applied = await manualRun();
           gmNotify(applied ? `Agent pass applied ${applied} change(s).` : "Agent pass: no changes.", "success");
@@ -23561,10 +23643,10 @@ ${m.text}`).join("\n"));
       }
       // ---------- background opacity ----------
       // Tints the window with the theme's blur tint color at the user-chosen
-      // alpha, so transparency follows the current ST theme.
+      // alpha, scoped to the extension panel.
       applyBackgroundOpacity() {
         const pct = Number(extension_settings[extensionName].window_opacity ?? 95) / 100;
-        const raw = (getComputedStyle(document.documentElement).getPropertyValue("--SmartThemeBlurTintColor") || "").trim() || "rgba(23, 23, 28, 0.97)";
+        const raw = (getComputedStyle(this.root[0]).getPropertyValue("--SmartThemeBlurTintColor") || "").trim() || "rgba(23, 23, 28, 0.97)";
         const [r, g, b] = this._parseColor(raw);
         this.root.css("background-color", `rgba(${r}, ${g}, ${b}, ${pct})`);
       }
@@ -23600,6 +23682,7 @@ ${m.text}`).join("\n"));
         return Math.max(10, window.innerWidth - 460);
       }
       _clampIntoViewport() {
+        if (window.matchMedia("(max-width: 768px), (orientation: portrait)").matches) return;
         const w = this.root.outerWidth() || 400;
         const h = this.root.outerHeight() || 300;
         let x = parseFloat(this.root.css("left")) || 0;
@@ -24576,9 +24659,9 @@ ${m.text}`).join("\n"));
           );
           buildBtn.on("click", async () => {
             buildBtn.addClass("disabled gm_busy").find("span").text(" Building...");
-            const proposal = await generateCharacterProposal({ name: char.name, details: char.buildNote || "", useCard: !!char.template_link });
+            const proposal = await generateCharacterProposal({ feature: "buildSheet", name: char.name, details: char.buildNote || "", useCard: !!char.template_link });
             if (!proposal) {
-              gmNotify("Character generation failed — check the connection profile.", "error");
+              gmNotify("Character generation failed — check Models by feature in settings.", "error");
               buildBtn.removeClass("disabled gm_busy").find("span").text(" Auto Build");
               return;
             }
@@ -24964,13 +25047,7 @@ ${m.text}`).join("\n"));
           for (const p of rest) setQuickAction(p);
         } else {
           setQuickAction(intent);
-          const ta = composerInput();
-          if (ta && !String(ta.value ?? "").trim()) {
-            ta.value = quickPhrase(intent);
-            ta.setSelectionRange(ta.value.length, ta.value.length);
-            commitDraft(ta);
-            ta.focus();
-          }
+          changeDraft((text) => text.trim() ? text : quickPhrase(intent));
         }
         this.refresh();
       }
@@ -25022,17 +25099,8 @@ ${m.text}`).join("\n"));
       }
       // Drops the entry name into the input bar (see module header for phrasing).
       _insert(char, name, isMc) {
-        const ta = composerInput();
-        if (!ta || !name) return;
-        const cur = String(ta.value ?? "");
-        if (!cur.trim()) {
-          ta.value = isMc ? `Use ${name} to ` : `${char.name || "Ally"} uses ${name} to `;
-        } else {
-          ta.value = cur + (/\s$/.test(cur) ? "" : " ") + name;
-        }
-        ta.setSelectionRange(ta.value.length, ta.value.length);
-        commitDraft(ta);
-        ta.focus();
+        if (!name) return;
+        changeDraft((cur) => cur.trim() ? cur + (/\s$/.test(cur) ? "" : " ") + name : isMc ? `Use ${name} to ` : `${char.name || "Ally"} uses ${name} to `);
       }
     };
     var hotbar = new Hotbar();
@@ -25414,8 +25482,7 @@ ${m.text}`).join("\n"));
       const forced = !!title;
       const bubble = diceBubble.show(title ? `${title}` : "Judging action...");
       try {
-        const st = getContext2();
-        const profileId = resolveDiceProfile(st, s.dice_profile, s.premaster_profile, s.connection_profile);
+        const st = getContext();
         let systemContent = SYSTEM_PROMPT2;
         const brief = scenarioBriefBlock();
         if (brief) systemContent += `
@@ -25451,7 +25518,7 @@ ${rendered2}
           { role: "system", content: systemContent },
           { role: "user", content: collectContext5(playerAction) }
         ];
-        const reply = await sendRequestViaProfile(profileId, messages, {
+        const reply = await generateFor("dice", messages, {
           stream: true,
           onChunk: (partial) => {
             streamed = partial;
@@ -25610,8 +25677,7 @@ ${rendered2}
       const d = stateManager.getData();
       if ((d.characters || []).length < 2) return null;
       try {
-        const st = getContext2();
-        const profileId = resolveCombatProfile(st, s.combat_profile, s.premaster_profile, s.connection_profile);
+        const st = getContext();
         let systemContent = SYSTEM_PROMPT3;
         const brief = scenarioBriefBlock();
         if (brief) systemContent += `
@@ -25644,7 +25710,7 @@ ${rendered2}
           { role: "system", content: systemContent },
           { role: "user", content: collectContext6(playerAction) }
         ];
-        const reply = await sendRequestViaProfile(profileId, messages);
+        const reply = await generateFor("allyAI", messages);
         const actions = parseAllyActions(reply || "");
         if (actions === null) {
           logDebug("allyAI: no <ally_actions> block in reply — allies hold position");
@@ -25803,8 +25869,7 @@ ${rendered2}
       if (!s.enabled || !s.feature_combat) return null;
       if (!partyActions.length && !enemyActions.length) return null;
       try {
-        const st = getContext2();
-        const profileId = resolveDiceProfile(st, s.dice_profile, s.premaster_profile, s.connection_profile);
+        const st = getContext();
         let systemContent = SYSTEM_PROMPT4;
         if (s.deterministic_clashes) {
           systemContent += `
@@ -25843,7 +25908,7 @@ ${rendered2}
           { role: "user", content: collectContext7(playerAction, partyActions, enemyActions) }
         ];
         let streamed = "";
-        const reply = await sendRequestViaProfile(profileId, messages, {
+        const reply = await generateFor("clashes", messages, {
           stream: !!onStream,
           onChunk: (partial) => {
             streamed = partial;
@@ -25892,7 +25957,7 @@ ${rendered2}
       return String(v ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
     }
     function buildPartyActions2(action, plan, allyActions) {
-      const st = getContext2();
+      const st = getContext();
       const player = {
         who: "party",
         actor: String(st.name1 || "Player"),
@@ -26075,19 +26140,19 @@ ${lines.join("\n")}
     function takeQuickReply(type) {
       const pending = _pending;
       _pending = null;
-      const chat = getContext2().chat;
+      const chat = getContext().chat;
       const msg = chat.at(-1);
       const record = msg?.gm_contest;
       if (!pending || type !== "normal" || pending.userMsgId !== chat.length - 1 || !msg?.is_user || !record?.cards) return null;
       return { actionId: msg.id, text: quickReplyText(record.cards, record.round, !!record.over), round: record.round };
     }
     function recordQuickReply(msg, round) {
-      const chat = getContext2().chat;
+      const chat = getContext().chat;
       msg.gm_quick = { swipe: 0, round };
       chat.push(msg);
       captureSnapshot(chat.length - 1);
       captureSwipeState(chat.length - 1, 0);
-      getContext2().saveChat();
+      getContext().saveChat();
     }
     function isQuickReplyShowing(msg) {
       return !!msg?.gm_quick && Number(msg.swipe_id ?? 0) === Number(msg.gm_quick.swipe ?? 0);
@@ -26102,7 +26167,7 @@ ${lines.join("\n")}
       }
       if (existing) return;
       const id = Number(mesEl.getAttribute("mesid"));
-      const record = getContext2()?.chat?.[id - 1]?.gm_contest;
+      const record = getContext()?.chat?.[id - 1]?.gm_contest;
       if (!record?.cards) return;
       const box = $("<div>").addClass("gm_quick_reply").append(roundCardsEl(record.cards, { icon: record.icon || "" }));
       if (record.over) box.append($("<div>").addClass("gm_quick_over").text("The fight is over."));
@@ -26138,6 +26203,10 @@ ${lines.join("\n")}
     }
     function initQuickBattle() {
       registerAttachmentRestorer((mesEl, msg) => {
+        if (msg?.is_user && msg.gm_contest?.cards) {
+          const next = getContext().chat[Number(mesEl.getAttribute("mesid")) + 1];
+          mesEl.classList.toggle("gm_quick_prev", isQuickReplyShowing(next));
+        } else mesEl.classList.remove("gm_quick_prev");
         if (!msg?.gm_quick && !mesEl.querySelector(".gm_quick_reply")) return;
         renderQuickReply(mesEl, msg);
       });
@@ -26203,8 +26272,6 @@ ${lines.join("\n")}
           tx = Math.trunc(Number(resolveValue(plan.delta, { source: "transaction" })) || 0);
           comparison = String(plan.comparison || "").slice(0, 120);
         } else {
-          const st = getContext();
-          const profileId = resolvePremasterProfile(st, s.premaster_profile, s.connection_profile);
           let systemContent = SYSTEM_PROMPT5;
           const brief = scenarioBriefBlock();
           if (brief) systemContent += `
@@ -26222,7 +26289,7 @@ ${deep}
             { role: "system", content: systemContent },
             { role: "user", content: collectContext8(resource, playerAction) }
           ];
-          const reply = await sendRequestViaProfile(profileId, messages);
+          const reply = await generateFor("transactions", messages);
           const parsed = parseReply3(reply || "");
           if (!parsed || parsed.applies !== true) {
             logDebug("transactions: no transaction implied");
@@ -26316,7 +26383,7 @@ ${deep}
     }
     async function recoverSwipePlan(targetMsgId) {
       const s = gmSettings();
-      const st = getContext2();
+      const st = getContext();
       const userMsgId = targetMsgId - 1;
       const prev = st.chat?.[userMsgId];
       const action = prev?.is_user ? String(prev.mes ?? "").trim() : "";
@@ -26374,7 +26441,7 @@ ${deep}
         return;
       }
       discardPending();
-      const st = getContext2();
+      const st = getContext();
       const chat = st.chat || [];
       const isPlayerAction = type === "normal";
       const playerMsgId = Math.max(0, chat.length - 1);
@@ -26552,21 +26619,26 @@ ${deep}
       const close = $('<button type="button" class="gm_close_settings" aria-label="Close settings">×</button>');
       root.append(shell.append(close, panel));
       close.on("click", () => shell.hide());
-      panel.find(".inline-drawer > .inline-drawer-toggle").on("click", function() {
-        $(this).parent().toggleClass("gm_expanded");
+      panel.find(".inline-drawer > .inline-drawer-toggle").attr({ role: "button", tabindex: 0, "aria-expanded": "false" }).on("click", function() {
+        const drawer = $(this).parent().toggleClass("gm_expanded");
+        $(this).attr("aria-expanded", String(drawer.hasClass("gm_expanded")));
+      }).on("keydown", function(e) {
+        if (["Enter", " "].includes(e.key)) {
+          e.preventDefault();
+          $(this).trigger("click");
+        }
       });
-      panel.children(".inline-drawer").addClass("gm_expanded");
+      panel.children(".inline-drawer").addClass("gm_expanded").children(".inline-drawer-toggle").attr("aria-expanded", "true");
       function settings6() {
-        settingsUI.populateProfiles();
         shell.show();
         close.trigger("focus");
       }
       $("#gm_settings_open").on("click", settings6);
+      $("#gm_choose_models").on("click", host2.showModels);
       await loadSettings();
       initSettingsListeners();
       settingsUI.init();
       bindSaves(host2);
-      settingsUI.populateProfiles();
       notifications.init();
       mainPanel.init();
       bubbleButton.init();
@@ -26582,7 +26654,7 @@ ${deep}
         $("#gm_off_notice").toggle(!settingsData.enabled);
         mainPanel._refreshPowerButton();
       };
-      $("#gm_window_header").after($('<button id="gm_off_notice" type="button">Tracking is off · Review profiles and enable</button>').on("click", settings6));
+      $("#gm_window_header").after($('<button id="gm_off_notice" type="button">Tracking is off · Choose models and enable</button>').on("click", settings6));
       $("#gm_setting_enabled").on("change", power);
       power();
       let anchor;
@@ -26615,21 +26687,18 @@ ${deep}
         snapshot,
         settings: settings6,
         toggle: () => mainPanel.toggle(),
-        connection(id) {
-          st.connectionId = id || st.profiles.find((p) => p.is_default)?.id || "";
-        },
-        profiles(profiles) {
-          st.profiles = profiles;
-          settingsUI.populateProfiles();
-        },
         async prepare(req) {
           if (!settingsData.enabled) return {};
           if (!req.dryRun) {
             await refresh(req.personaId, req.generationType);
-            st.connectionId = req.connectionId || st.connectionId;
             const last = st.chat.at(-1);
             if (req.generationType !== "normal" || last?.is_user) {
-              await handlePreTurn(req.generationType);
+              st.turnConnection = req.connectionId;
+              try {
+                await handlePreTurn(req.generationType);
+              } finally {
+                st.turnConnection = null;
+              }
             }
           }
           const party = gmSettings().feature_wi_ordering ? stateManager.getCharacters().filter((c) => c.name && c.state?.mode !== "dead").map(({ name, aliases }) => ({ name, aliases })) : [];
@@ -26661,6 +26730,9 @@ ${deep}
         async reconcile(event) {
           if (event.type === "MESSAGE_SWIPED" && event.action === "deleted") {
             const i = st.chat.findIndex((m) => m.id === event.messageId || m.id === event.message?.id);
+            const quick = st.chat[i]?.gm_quick;
+            if (quick && quick.swipe === event.swipeId) delete st.chat[i].gm_quick;
+            else if (quick && quick.swipe > event.swipeId) quick.swipe--;
             const versions = st.chatMetadata.game_manager.snapshots?.[i]?.versions;
             for (const record of [versions, st.chat[i]?.gm_bond, st.chat[i]?.gm_log]) {
               if (!record) continue;
@@ -26679,6 +26751,7 @@ ${deep}
         },
         destroy() {
           observer2.disconnect();
+          clearTimeout(mainPanel._resizeTimer);
           mainPanel._resizeObserver?.disconnect();
           hotbar._resizeObserver?.disconnect();
           cleanupAttachments();
@@ -32592,12 +32665,15 @@ body > #gm_spawn_chip {
 }
 
 #gm_host, #gm_tools, .gm_message {
-    --SmartThemeBodyColor: #efedf5;
-    --SmartThemeBlurTintColor: rgb(28,27,37);
-    --SmartThemeQuoteColor: #c6affa;
-    --SmartThemeBorderColor: #45424f;
-    --gm-line: #464454;
-    --gm-accent: #c6affa;
+    --SmartThemeBodyColor: #dedede;
+    --SmartThemeEmColor: #bbb;
+    --SmartThemeBlurTintColor: rgba(24,27,37,.72);
+    --SmartThemeQuoteColor: #ff635c;
+    --SmartThemeBorderColor: rgba(0,0,0,.19);
+    --gm-line: rgba(0,0,0,.19);
+    --gm-radius: 8px;
+    --gm-muted: .55;
+    --gm-accent: #ff635c;
     font: 14px/1.45 system-ui, sans-serif;
     color: var(--SmartThemeBodyColor);
     color-scheme: dark;
@@ -32610,26 +32686,26 @@ body > #gm_spawn_chip {
 }
 #gm_host option { background: #242331; color: #efedf5 }
 #gm_host .menu_button, #gm_off_notice {
-    border-radius: 7px; padding: 6px 10px; background: #39354c; border: 1px solid #555069;
+    border-radius: 7px; padding: 6px 10px; background: rgb(0 0 0 / .28); border: 1px solid rgb(255 255 255 / .10);
     cursor: pointer; color: #f1ecff; font-size: 13px; text-align: center; justify-content: center;
 }
-#gm_host .menu_button:hover, #gm_off_notice:hover { background: #4a4267 }
+#gm_host .menu_button:hover, #gm_off_notice:hover { background: rgb(255 255 255 / .12) }
 #gm_host #gm_off_notice { color: #e2d5ff; border-radius: 0; border-inline: 0 }
 #gm_tools { display: inline-flex; align-items: center; gap: 3px; color: var(--lumiverse-text, #cebdff) }
 #gm_tools > :is(button,div) { cursor: pointer; line-height: 28px; min-width: 26px; text-align: center; font-size: 16px }
 #gm_toggle { padding: 0; background: transparent; border: none; color: inherit; border-radius: 8px; }
-#gm_toggle:hover, #gm_toggle.gm_on { color: var(--lumiverse-accent, #c6affa); background: var(--lumiverse-fill, #313041) }
+#gm_toggle:hover, #gm_toggle.gm_on { color: var(--lumiverse-accent, #ff635c); background: var(--lumiverse-fill, #313041) }
 #gm_settings_shell {
     position: fixed; z-index: 10010; inset: 50% auto auto 50%; transform: translate(-50%, -50%);
     width: min(500px, 97vw); max-height: 91dvh; overflow: auto; overscroll-behavior: contain;
-    color: #edebf6; background: #211f2c; border: 1px solid #545066;
+    color: #edebf6; background: #1c1e25; border: 1px solid #41434b;
     box-shadow: 0 12px 70px #0009, 0 0 0 100vmax #08071185; border-radius: 14px;
     padding: 18px; font-size: 14px;
 }
 #gm_settings_shell .gm_close_settings { float: right; border: none; background: transparent; font-size: 24px; line-height: 1; cursor:pointer }
 #gm_settings_block .inline-drawer-toggle { display:flex; justify-content:space-between; align-items:center; cursor:pointer; gap:8px; padding:10px 0 }
 #gm_settings_block > .inline-drawer > .inline-drawer-toggle { font-size:18px; padding:0 18px 14px 0 }
-#gm_settings_block .inline-drawer-content > .inline-drawer { background: #302d40; border: 1px solid #423e55; border-radius: 8px; padding: 0 12px }
+#gm_settings_block .inline-drawer-content > .inline-drawer { background: #272931; border: 1px solid #373a43; border-radius: 8px; padding: 0 12px }
 #gm_settings_block .inline-drawer:not(.gm_expanded) > .inline-drawer-content { display:none }
 #gm_settings_block .gm_expanded > .inline-drawer-toggle i, #gm_settings_block .gm_expanded > .inline-drawer-toggle .inline-drawer-icon { transform:rotate(180deg) }
 #gm_settings_block .checkbox_label { display:flex; align-items:center; gap:8px; cursor:pointer; padding:5px 0 }
@@ -32640,13 +32716,19 @@ body > #gm_spawn_chip {
 .gm_notice { background:#312e42; color:#f4f1ff; border:1px solid #77689a; border-radius:10px; margin-bottom:6px; padding:11px 14px; box-shadow:0 5px 12px #0004 }
 .gm_notice.gm_error { border-color:#d16c74 }
 .gm_message { width:100%; min-width:0; text-align:left; color:var(--lumiverse-text, #e4e0f3) }
+/* Keep text in the transcript for later narration. Hide it only while
+   its corresponding Quick Battle card is mounted in this message. */
+[data-message-id]:has(> .gm_message .gm_quick_reply) [data-component="MessageContent"],
+.gm_message.gm_quick_prev .gm_round_file { display:none!important }
 .gm_cards { display:flex; flex-direction:column; align-items:stretch }
 #gm_host > #gm_spawn_chip { position:fixed; top:auto; bottom:120px; left:50%; transform:translateX(-50%) }
-#gm_host #gm_floating_window { max-width:100vw; max-height:100dvh }
+#gm_host #gm_floating_window { height:min(640px, 88dvh); max-width:100vw; max-height:100dvh }
 #gm_host .gm_window_btn { cursor:pointer }
+#gm_host #gm_choose_models { width:100%; margin-bottom:4px; display:flex; gap:8px; align-items:center; padding:10px; font-weight:600 }
 @media(max-width:600px) {
     #gm_host #gm_floating_window { width:100vw!important; max-width:100vw!important; left:0!important; top:0!important; height:100dvh!important; min-width:0; }
     #gm_host #gm_window_title { font-size: 12px; }
+    #gm_host #gm_agent_busy .gm_status_text {display:none}
     #gm_host:has(#gm_floating_window:not([style*="display: none"])) :is(#gm_hotbar, #gm_hotbar_panel) { visibility:hidden; }
     #gm_host #gm_settings_shell { max-height:95dvh; }
     #gm_host .gm_window_btn { min-width:30px; min-height:32px; display:grid; place-items:center; }
@@ -32654,7 +32736,7 @@ body > #gm_spawn_chip {
     #gm_window_actions { margin-left:auto }
     #gm_host .gm_settings_grid { grid-template-columns:1fr }
 }
-#gm_host .gm_port_help { color:#c1bbd4; font-size:12px; margin:6px 0 12px }
+#gm_host .gm_port_help { color:#bcc1cc; font-size:12px; margin:6px 0 12px }
 #gm_save_file { display:none!important }
 #gm_settings_block .gm_settings_warning_danger { background:#282636; color:#c8badf; border-color:#514a65 }
 #gm_host .gm_settings_warning_danger i { color:inherit }
@@ -32664,8 +32746,69 @@ body > #gm_spawn_chip {
 #gm_extension_settings { display:grid; gap:10px; line-height:1.45; font-size:14px; }
 #gm_extension_settings > strong { font-size:16px; }
 #gm_extension_settings > button { justify-self:start; padding:8px 12px; border:1px solid var(--lumiverse-border,#555069); border-radius:8px; color:inherit; background:var(--lumiverse-fill-subtle,#39354c); cursor:pointer; }
-#gm_extension_settings > button:hover { border-color:var(--lumiverse-primary,#c6affa); }
+#gm_extension_settings > button:hover { border-color:var(--lumiverse-primary,#ff635c); }
 #gm_extension_settings code { user-select:all; overflow-wrap:anywhere; }
+
+#gm_host #gm_floating_window { background-image:linear-gradient(135deg,rgba(35,52,87,.38),rgba(19,24,36,.2)); }
+#gm_host #gm_floating_window .gm_tab_bar { padding-bottom:1px; scrollbar-color:rgba(255,255,255,.18) rgba(0,0,0,.14); scrollbar-width:thin }
+#gm_host .gm_warning_row { text-shadow:0 1px 2px #010101; }
+#gm_host .gm_settings_grid { gap:6px 12px; }
+#gm_host .gm_settings_grid .checkbox_label span { overflow-wrap:anywhere }
+#gm_host #gm_dice_bubble { width:min(380px,calc(100vw - 24px)); min-width:0; }
+#gm_host #gm_combat_bubble { max-width:calc(100vw - 24px); }
+#gm_host :is(.gm_dialog,.gm_modal,.gm_wizard_modal,#gm_settings_shell) { --gm-line:rgb(255 255 255 / .14); }
+#gm_host .gm_entry_name { overflow-wrap:anywhere; min-width:0; }
+#gm_models, #gm_models * { box-sizing:border-box; }
+#gm_models {
+    position:fixed; inset:0; padding:0; margin:auto; color:#ededee; background:#1a1c23;
+    width:min(748px,96vw); height:min(750px,94dvh); max-height:94dvh; max-width:96vw;
+    border:1px solid #434651; color-scheme:dark; border-radius:14px;
+    box-shadow:0 18px 75px #0008; font:14px/1.4 system-ui,sans-serif;
+}
+#gm_models[open] { display:flex; flex-direction:column; overflow:hidden; }
+#gm_models::backdrop { background:#05060ab3; }
+#gm_models :is(button,input,select) { font:inherit; color:inherit; border:1px solid #424650; border-radius:7px; background:#282b34; padding:8px 11px; }
+#gm_models :is(button,select) { cursor:pointer; }
+#gm_models button:hover:not(:disabled) { border-color:#bfc4cf99; background:#353842; }
+#gm_models :focus-visible { outline:2px solid #ff857e; outline-offset:2px; }
+#gm_models button:disabled { opacity:.48; cursor:default; }
+#gm_models :is(header,footer,.gm_model_search) { display:flex; align-items:center; gap:10px; padding:12px 20px; }
+#gm_models header { justify-content:space-between; padding:18px 20px 6px }
+#gm_models header small { font-weight:700; letter-spacing:.15em; color:#ff837c; font-size:10px; }
+#gm_models h2 { margin:1px 0 0; font-size:21px; font-weight:650; letter-spacing:-.02em; }
+#gm_models .gm_models_close { font-size:23px; line-height:1; border:0; background:transparent; }
+#gm_models p { margin:0 20px; font-size:13px; color:#c7cad1; }
+#gm_models .gm_model_search input { flex:1; min-width:0; background:#101218; }
+#gm_models nav { display:flex; flex-wrap:wrap; gap:3px; padding:0 14px; border-bottom:1px solid #333741; }
+#gm_models nav button { border:0; border-bottom:2px solid transparent; border-radius:0; background:transparent; color:#aeb4c0; font:600 13px/1.25 system-ui,sans-serif; padding:10px 9px; }
+#gm_models nav [aria-pressed=true] { border-bottom-color:#ff716b; color:white; }
+#gm_models .gm_models_info { color:#c3c7cf; background:#232630; padding:11px 20px; font-size:12px; }
+#gm_models .gm_models_info.gm_model_alert, #gm_models .gm_model_missing small { color:#ff968a; }
+#gm_models .gm_models_list { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; padding:4px 20px 16px; scrollbar-width:thin; }
+#gm_models .gm_model_row { padding:14px 0; display:grid; grid-template-columns:1fr 1.12fr; align-items:center; gap:18px; }
+#gm_models .gm_model_row + .gm_model_row { border-top:1px solid #323540; }
+#gm_models .gm_model_row > * { min-width:0; }
+#gm_models .gm_model_row label { display:grid; gap:3px; cursor:pointer; }
+#gm_models .gm_model_row :is(span,small) { font-size:12px; color:#adb3c0; overflow-wrap:anywhere; display:block; }
+#gm_models .gm_model_row small { margin-top:4px; color:#c2c7d1; }
+#gm_models .gm_model_row select { width:100%; text-overflow:ellipsis; font-size:13px; }
+#gm_models footer { border-top:1px solid #383b45; background:#15171d; }
+#gm_models footer span { margin-right:auto; font-size:12px; color:#c0c5cf; }
+#gm_models .gm_save_models:not(:disabled) { color:#231414; font-weight:650; background:#ff867f; border-color:#ff867f; }
+#gm_models .gm_save_models:hover:not(:disabled) { background:#ffa49f; }
+@media(max-width:650px) {
+    #gm_models { height:96dvh; max-height:96dvh; }
+    #gm_models .gm_model_row { grid-template-columns:1fr; gap:7px; }
+    #gm_models :is(header,footer,.gm_model_search,.gm_models_list,.gm_models_info) { padding-inline:14px; }
+    #gm_models header { padding-top:10px; }
+    #gm_models nav { padding:0 8px; }
+    #gm_models nav button { font-size:12px; padding:7px; }
+    #gm_models p { margin:0 14px }
+    #gm_models :is(button,footer) { font-size:12px; }
+    #gm_models .gm_models_info { font-size:11px; padding-block:6px; }
+    #gm_models footer { gap:5px; }
+    #gm_models footer button { flex-shrink:0; }
+}
 `;
 
 // frontend.js
@@ -32698,6 +32841,10 @@ function setup(ctx) {
   let current, closing = false, switching = Promise.resolve();
   function rpc(chatId, method, data, onChunk) {
     const id = requestId(ctx);
+    if (method === "models" || method === "saveModels") {
+      const list = ctx.state.get("connections.profiles");
+      if (Array.isArray(list)) data = { ...data, profileIds: list.map((p) => p.id) };
+    }
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         requests.delete(id);
@@ -32707,6 +32854,11 @@ function setup(ctx) {
       ctx.sendToBackend({ id, method, chatId, ...data });
     });
   }
+  const activeConnection = () => ctx.connections?.getActive?.()?.activeProfileId ?? ctx.state.get("connections.active")?.activeProfileId;
+  const models = modelPicker(import_jquery.default, rpc, activeConnection, toast);
+  cleanups.push(models.destroy);
+  const modelAction = ctx.ui.registerInputBarAction({ id: "gm_models", label: "Game Manager models" });
+  cleanups.push(modelAction.onClick(models.open));
   function session(chatId) {
     const dirty = /* @__PURE__ */ new Set();
     let busy = false;
@@ -32715,7 +32867,9 @@ function setup(ctx) {
       chatId,
       dom: ctx.dom,
       alive: () => active,
-      activeConnection: () => ctx.state.get("connections.active").activeProfileId,
+      activeConnection,
+      showModels: models.open,
+      composer: ctx.host?.capabilities?.["composer-v1"] >= 1 ? ctx.composer : null,
       call(method, data, onChunk) {
         if (!active) throw new Error("Chat closed");
         return rpc(chatId, method, data, onChunk);
@@ -32819,11 +32973,13 @@ function setup(ctx) {
   }
   const card = (0, import_jquery.default)(`<section id="gm_extension_settings">
         <strong>Game Manager</strong>
-        <div>Open a chat to manage the party and choose model profiles. Automatic tracking can make extra model calls.</div>
+        <div>Assign saved connections to individual AI features. Automatic tracking can make extra model calls.</div>
         <div>Place <code>{{gamemaster-low-priority}}</code> before chat history and <code>{{gamemaster-high-priority}}</code> near the final instructions in your preset.</div>
-        <button type="button">Game Manager settings</button>
+        <button type="button" id="gm_spindle_models">Models by feature</button>
+        <button type="button" id="gm_spindle_settings">Game Manager settings</button>
     </section>`);
-  card.find("button").on("click", () => open(true).catch(report));
+  card.find("#gm_spindle_models").on("click", models.open);
+  card.find("#gm_spindle_settings").on("click", () => open(true).catch(report));
   ctx.ui.mount("settings_extensions").append(card[0]);
   cleanups.push(() => card.remove());
   tools.find("#gm_toggle").on("click", () => open(false).catch(report));
@@ -32875,12 +33031,8 @@ function setup(ctx) {
   cleanups.push(ctx.state.subscribe("chat.active", ({ chatId }) => {
     if (current?.chatId !== chatId) select(chatId);
   }));
-  cleanups.push(ctx.state.subscribe("connections.active", ({ activeProfileId }) => {
-    current?.run((g) => g.connection(activeProfileId)).catch(report);
-  }));
-  cleanups.push(ctx.state.subscribe("connections.profiles", (profiles) => {
-    current?.run((g) => g.profiles(profiles)).catch(report);
-  }));
+  cleanups.push(ctx.state.subscribe("connections.active", models.refresh));
+  cleanups.push(ctx.state.subscribe("connections.profiles", models.refresh));
   for (const type of ["MESSAGE_DELETED", "MESSAGE_SWIPED", "SWIPE_EDITED", "MESSAGE_EDITED"]) {
     cleanups.push(ctx.events.on(type, (event) => {
       if (event.chatId === current?.chatId) current.run((g) => g.reconcile({ ...event, type })).catch(report);
@@ -32891,6 +33043,7 @@ function setup(ctx) {
     closing = true;
     current?.stop().catch(console.warn);
     for (const dispose of cleanups) dispose?.();
+    modelAction.destroy();
     toggle.destroy();
     configure.destroy();
     tools.remove();
