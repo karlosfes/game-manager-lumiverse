@@ -8,7 +8,7 @@ import { webcrypto } from "node:crypto";
 const code = readFileSync(new URL("../../dist/backend.js", import.meta.url),"utf8");
 const ctx = { userId:"user", chatId:"main", frontendSessionId:"tab", generationType:"normal", dryRun:false };
 
-function fixture() {
+function fixture(timers = {}) {
     const f = { macros:{}, events:{}, sent:[], appended:[], files:new Map() };
     const spindle = {
         registerContextHandler(fn) { f.prepare = fn; },
@@ -30,15 +30,50 @@ function fixture() {
         }
     };
     f.host = spindle;
-    runInNewContext(code,{spindle,crypto:webcrypto,setTimeout:(...args)=>setTimeout(...args).unref(),clearTimeout});
+    runInNewContext(code,{spindle,crypto:webcrypto,setTimeout:(...args)=>setTimeout(...args).unref(),clearTimeout,...timers});
     f.turn = async (result,extra={}) => {
         const pending = f.prepare({...ctx,...extra});
         const {chatId,turnId} = f.sent.at(-1).msg;
+        await f.receive({chatId,turnId,ack:true},"user","tab");
         await f.receive({chatId,turnId,result},"user","tab");
         return pending;
     };
     return f;
 }
+
+test("only a live, acknowledged turn may start router work, even if the browser stalls", async () => {
+    const timers = new Set();
+    const f = fixture({
+        setTimeout(fn,ms) { const task = {fn,ms}; timers.add(task); return task; },
+        clearTimeout(task) { timers.delete(task); }
+    });
+    const pending = f.prepare({...ctx, connectionId:"default"});
+    const {turnId,chatId,type} = f.sent.at(-1).msg;
+    assert.equal(type,"ready");
+    const ack = {turnId,chatId,ack:true};
+    const initial = [...timers][0];
+    assert.ok(initial.ms > 3500);
+    await f.receive(ack,"user","other-tab");
+    assert.equal(f.sent.length,1);
+    await f.receive(ack,"user","tab");
+    await f.receive(ack,"user","tab");
+    assert.equal(f.sent.length,2);
+    assert.equal(f.sent.at(-1).msg.type,"prepare");
+    assert.equal(f.sent.at(-1).msg.connectionId,"default");
+    assert.equal(timers.size,1);
+    const running = [...timers][0];
+    assert.ok(!timers.has(initial) && running.ms + initial.ms < 120000);
+    running.fn();
+    await pending;
+    assert.equal(f.sent.at(-1).msg.type,"cancel");
+    const expired = f.prepare(ctx);
+    const late = f.sent.at(-1).msg;
+    const before = f.sent.length;
+    [...timers][0].fn();
+    assert.equal(await expired,ctx);
+    await f.receive({...late,ack:true},"user","tab");
+    assert.equal(f.sent.length,before);
+});
 
 test("turn results are bound to user, tab and chat, with separate prompt previews", async () => {
     const f = fixture();

@@ -19,6 +19,7 @@ import { beginMessageLog, commitMessageLog, logNotification } from "../ui/messag
 import { statusBubble } from "../ui/statusBubble.js";
 import { routerCold, routerHeatOn, applyRouterTag } from "../inject/routerHeat.js";
 import { progression } from "./progression.js";
+import { characterSpawner } from "./characterSpawner.js";
 import { parseToolBlocks, applyToolBlocks, escAttr } from "./toolParser.js";
 import { sheetXml, sharedXml, customXml, xmlEl } from "./sheetXml.js";
 import { valueGuidelines } from "./valueGuidelines.js";
@@ -516,6 +517,7 @@ export async function runAgentPass(reason = "manual", mesId = null) {
             logDebug(`[GM DIAG] agent pass: capturing baseline snapshot for message ${snapId} (chat.length=${st2.chat.length})`);
             captureSnapshot(snapId);
             applied = applyToolBlocks(blocks, { now: snapId });
+            await characterSpawner.finishEnemies();
             logDebug(`agent pass (${reason}): applied ${applied} change(s)`);
         } else {
             logDebug(`agent pass (${reason}): no changes reported`);

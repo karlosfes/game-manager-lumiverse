@@ -16,13 +16,13 @@ import zipfile
 PACKAGE = 'chat.lumiverse.prototype'
 BASE = 'files/lumiverse/data/extensions'
 ARCHIVE = 'Game-Manager-Lumiverse.zip'
-EXPECTED = 'ed0a47d0a023f83cc75e10d48f6c64fa435e322d5332f804820f1db445522fda'
+EXPECTED = '3ca5d298fd2ea5a27d7cd9c47830c7806d72d3f6eddf8c65a7ab43eb99305ab4'
 
 
 def build_payload(path):
     data = path.read_bytes()
     if hashlib.sha256(data).hexdigest() != EXPECTED:
-        raise ValueError('This helper needs the unmodified Game Manager 0.2.0 installation ZIP.')
+        raise ValueError('This helper needs the unmodified Game Manager 0.2.1 installation ZIP.')
     output = io.BytesIO()
     with zipfile.ZipFile(io.BytesIO(data)) as source, tarfile.open(fileobj=output, mode='w', format=tarfile.USTAR_FORMAT) as tar:
         manifest = json.loads(source.read('game_manager/repo/spindle.json'))
@@ -94,7 +94,7 @@ def main():
     if result.returncode or b'GM_INSTALLED' not in result.stdout:
         print(result.stdout.decode('utf-8', 'replace'), file=sys.stderr)
         raise RuntimeError('Copy did not complete. This requires a debuggable Lumiverse Android build with local hosting.')
-    print('Copied Game Manager 0.2.0. In Lumiverse select Spindle > Extensions > Add Extension > Import Local.')
+    print('Copied Game Manager 0.2.1. In Lumiverse select Spindle > Extensions > Add Extension > Import Local.')
     print('Review the permissions, enable Game Manager, and reopen the app. You can now turn off USB debugging.')
 
 

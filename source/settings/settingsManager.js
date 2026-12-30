@@ -68,8 +68,8 @@ const CHECKBOXES = {
 };
 
 export const defaultSettings = {
-    enabled: false, // Explicit opt-in before automatic specialist calls.
-    auto_update: true, // Parse AI tool-tags (change_values etc.) on received messages. Off while the system is a placeholder.
+    enabled: true, // Match Game Manager 1.75 on first use. Saved preferences win.
+    auto_update: true, // Track completed exchanges automatically.
     debug_mode: false,
     open_panel_on_start: true,
     feature_bubble_button: false, // Mobile-friendly floating bubble that toggles the panel (fades into a ghost when unused).

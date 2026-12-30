@@ -13,6 +13,7 @@
 // feature_enemies. The creator modal is loaded via dynamic import — a
 // static one would create a core -> ui import cycle.
 
+import { getContext } from "../host/context.js";
 import { gmSettings } from "./features.js";
 import { logDebug, gmNotify } from "./debug.js";
 import { stateManager } from "./stateManager.js";
@@ -33,6 +34,7 @@ export function spawnReviewEnabled() {
 
 export const characterSpawner = {
     _queue: [],   // pending briefs: { name, kind, details, level }
+    _generating: new Map(),
     _busy: false, // a proposal is being generated right now
 
     // Queues one brief. Returns true when it was accepted (genuinely new —
@@ -56,11 +58,12 @@ export const characterSpawner = {
         ];
         if (pool.some(c => String(c.name).toLowerCase() === needle)) return false;
         // Already queued for review?
-        if (this._queue.some(b => b.name.toLowerCase() === needle)) return false;
+        if (this._generating.has(needle) || this._queue.some(b => b.name.toLowerCase() === needle)) return false;
         // Dynamic enemy creation: skip the review flow entirely — the sheet is
         // generated in the background and injected straight into the state.
         if (kind === "enemy" && settings().dynamic_enemy_creation) {
-            this._autoCreateEnemy({ name, details: String(details || "").trim(), level: Number(level) || null });
+            const job = this._autoCreateEnemy({ name, details: String(details || "").trim(), level: Number(level) || null });
+            this._generating.set(needle, job.finally(() => this._generating.delete(needle)));
             return true;
         }
         if (this._queue.length >= MAX_QUEUE) this._queue.shift();
@@ -74,32 +77,35 @@ export const characterSpawner = {
         return this._queue.length;
     },
 
-    // Dynamic enemy creation: LLM-generate the sheet (Enemy Creation profile,
-    // falling back to the wizard chain) and apply it directly — the review
-    // popup is skipped. Fire-and-forget: nothing blocks the tracker pass.
-    _autoCreateEnemy({ name, details, level }) {
-        (async () => {
-            try {
-                const char = await generateCharacterProposal({ name, details, references: [], level, kind: "enemy", chatMessages: 10, feature: "autoEnemy" });
-                if (!char) {
-                    gmNotify(`Could not generate a sheet for ${name} — check Dynamic enemy creation in Models by feature.`, "error");
-                    return;
-                }
-                const created = stateManager.addEnemy(name, char);
-                // Same progression stamping as the creator's Apply: the
-                // (new or restored) enemy spawns as a real party peer.
-                // Stamped AFTER addEnemy — it clones only the containers.
-                if (progression.isEnabled()) {
-                    created.progression = { ...progression.trackOf(created), level: level ?? char.level ?? progression.partyLevel() };
-                    // Stamp happens after addEnemy's emitChange — persist it.
-                    stateManager.emitChange("spawn_enemy_dynamic");
-                }
-                gmNotify(`Enemy ${created.name} generated and injected.`, "success");
-                logDebug(`characterSpawner: dynamically created "${created.name}"`);
-            } catch (e) {
-                console.error("[Game Manager] dynamic enemy creation failed:", e);
+    // Requests run concurrently. Include their results in the same swipe
+    // as the tracker response, before a later turn can replace that state.
+    async finishEnemies() {
+        await Promise.all(this._generating.values());
+    },
+
+    async _autoCreateEnemy({ name, details, level }) {
+        const chat = getContext();
+        try {
+            const char = await generateCharacterProposal({ name, details, references: [], level, kind: "enemy", chatMessages: 10, feature: "autoEnemy" });
+            if (!chat.alive() || !spawnReviewEnabled() || !settings().feature_enemies || !settings().dynamic_enemy_creation) return;
+            if (!char) {
+                gmNotify(`Could not generate a sheet for ${name} — check Dynamic enemy creation in Models by feature.`, "error");
+                return;
             }
-        })();
+            const created = stateManager.addEnemy(name, char);
+            // Same progression stamping as the creator's Apply: the
+            // (new or restored) enemy spawns as a real party peer.
+            // Stamped AFTER addEnemy — it clones only the containers.
+            if (progression.isEnabled()) {
+                created.progression = { ...progression.trackOf(created), level: level ?? char.level ?? progression.partyLevel() };
+                // Stamp happens after addEnemy's emitChange — persist it.
+                stateManager.emitChange("spawn_enemy_dynamic");
+            }
+            gmNotify(`Enemy ${created.name} generated and injected.`, "success");
+            logDebug(`characterSpawner: dynamically created "${created.name}"`);
+        } catch (e) {
+            console.error("[Game Manager] dynamic enemy creation failed:", e);
+        }
     },
 
     // Chip click: generate the next brief's sheet and open the review page.

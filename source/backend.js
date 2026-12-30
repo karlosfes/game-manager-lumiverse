@@ -210,16 +210,22 @@ function prepare(ctx, signal) {
             finish(null);
             send({ type: "cancel", turnId, chatId }, userId, session);
         };
-        let timer = setTimeout(() => finish(null), 2200);
-        // Without a loaded UI, let the story proceed promptly.
+        // A busy or resuming WebView can take several seconds to reply.
+        // Ask for readiness first. Only a still-live turn may start paid work.
+        let started = false;
+        let timer = setTimeout(() => finish(null), 8000);
         const ack = () => {
+            if (started) return;
+            started = true;
             clearTimeout(timer);
-            timer = setTimeout(stop, 114000);
+            // Keep both waits together inside Spindle's 120s hook budget.
+            timer = setTimeout(stop, 109000);
+            send({ type: "prepare", turnId, chatId, generationType, dryRun, personaId, connectionId }, userId, session);
         };
         pending.set(turnId, { userId, session, chatId, finish, ack });
         signal?.addEventListener("abort", stop, { once: true });
         if (signal?.aborted) return stop();
-        send({ type: "prepare", turnId, chatId, generationType, dryRun, personaId, connectionId }, userId, session);
+        send({ type: "ready", turnId, chatId }, userId, session);
     });
 }
 

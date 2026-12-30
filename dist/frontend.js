@@ -10853,6 +10853,7 @@ function createGame(host, $, notify) {
     var MAX_QUEUE, characterSpawner;
     var init_characterSpawner = __esm({
       "core/characterSpawner.js"() {
+        init_context();
         init_features();
         init_debug();
         init_stateManager();
@@ -10862,6 +10863,7 @@ function createGame(host, $, notify) {
         characterSpawner = {
           _queue: [],
           // pending briefs: { name, kind, details, level }
+          _generating: /* @__PURE__ */ new Map(),
           _busy: false,
           // a proposal is being generated right now
           // Queues one brief. Returns true when it was accepted (genuinely new —
@@ -10881,9 +10883,10 @@ function createGame(host, $, notify) {
               ...d.enemyArchive || []
             ];
             if (pool.some((c) => String(c.name).toLowerCase() === needle)) return false;
-            if (this._queue.some((b) => b.name.toLowerCase() === needle)) return false;
+            if (this._generating.has(needle) || this._queue.some((b) => b.name.toLowerCase() === needle)) return false;
             if (kind === "enemy" && settings3().dynamic_enemy_creation) {
-              this._autoCreateEnemy({ name, details: String(details || "").trim(), level: Number(level) || null });
+              const job = this._autoCreateEnemy({ name, details: String(details || "").trim(), level: Number(level) || null });
+              this._generating.set(needle, job.finally(() => this._generating.delete(needle)));
               return true;
             }
             if (this._queue.length >= MAX_QUEUE) this._queue.shift();
@@ -10895,28 +10898,30 @@ function createGame(host, $, notify) {
           pendingCount() {
             return this._queue.length;
           },
-          // Dynamic enemy creation: LLM-generate the sheet (Enemy Creation profile,
-          // falling back to the wizard chain) and apply it directly — the review
-          // popup is skipped. Fire-and-forget: nothing blocks the tracker pass.
-          _autoCreateEnemy({ name, details, level }) {
-            (async () => {
-              try {
-                const char = await generateCharacterProposal({ name, details, references: [], level, kind: "enemy", chatMessages: 10, feature: "autoEnemy" });
-                if (!char) {
-                  gmNotify(`Could not generate a sheet for ${name} — check Dynamic enemy creation in Models by feature.`, "error");
-                  return;
-                }
-                const created = stateManager.addEnemy(name, char);
-                if (progression.isEnabled()) {
-                  created.progression = { ...progression.trackOf(created), level: level ?? char.level ?? progression.partyLevel() };
-                  stateManager.emitChange("spawn_enemy_dynamic");
-                }
-                gmNotify(`Enemy ${created.name} generated and injected.`, "success");
-                logDebug(`characterSpawner: dynamically created "${created.name}"`);
-              } catch (e) {
-                console.error("[Game Manager] dynamic enemy creation failed:", e);
+          // Requests run concurrently. Include their results in the same swipe
+          // as the tracker response, before a later turn can replace that state.
+          async finishEnemies() {
+            await Promise.all(this._generating.values());
+          },
+          async _autoCreateEnemy({ name, details, level }) {
+            const chat = getContext();
+            try {
+              const char = await generateCharacterProposal({ name, details, references: [], level, kind: "enemy", chatMessages: 10, feature: "autoEnemy" });
+              if (!chat.alive() || !spawnReviewEnabled() || !settings3().feature_enemies || !settings3().dynamic_enemy_creation) return;
+              if (!char) {
+                gmNotify(`Could not generate a sheet for ${name} — check Dynamic enemy creation in Models by feature.`, "error");
+                return;
               }
-            })();
+              const created = stateManager.addEnemy(name, char);
+              if (progression.isEnabled()) {
+                created.progression = { ...progression.trackOf(created), level: level ?? char.level ?? progression.partyLevel() };
+                stateManager.emitChange("spawn_enemy_dynamic");
+              }
+              gmNotify(`Enemy ${created.name} generated and injected.`, "success");
+              logDebug(`characterSpawner: dynamically created "${created.name}"`);
+            } catch (e) {
+              console.error("[Game Manager] dynamic enemy creation failed:", e);
+            }
           },
           // Chip click: generate the next brief's sheet and open the review page.
           async reviewNext() {
@@ -11219,7 +11224,7 @@ function createGame(host, $, notify) {
       }
       return applied;
     }
-    function applyEnemiesBlock(raw) {
+    function applyEnemiesBlock(raw, enemyBriefs) {
       if (!raw) return 0;
       let applied = 0;
       ENEMY_RE.lastIndex = 0;
@@ -11242,7 +11247,7 @@ function createGame(host, $, notify) {
         let enemy = stateManager.getEnemy(name);
         if (!enemy) {
           if (spawnReviewEnabled()) {
-            characterSpawner.queueBrief({ name, kind: "enemy", details: "" });
+            characterSpawner.queueBrief(enemyBriefs.get(name.toLowerCase()) || { name, kind: "enemy" });
             continue;
           }
           enemy = stateManager.addEnemy(name);
@@ -11419,6 +11424,15 @@ function createGame(host, $, notify) {
     function applyToolBlocks(blocks, { autoCreateChars = false, now = null } = {}) {
       let applied = 0;
       const cast = { leave: [], join: [] };
+      const enemyBriefs = /* @__PURE__ */ new Map();
+      if (spawnReviewEnabled() && blocks.some((b) => b.type === "enemies")) {
+        for (const block2 of blocks) {
+          if (block2.type !== "new_characters") continue;
+          for (const brief of extractNewCharacterBriefs(block2.raw)) {
+            if (brief.kind === "enemy") enemyBriefs.set(brief.name.toLowerCase(), brief);
+          }
+        }
+      }
       for (const block2 of blocks) {
         if (block2.type === "scene_cast") {
           if (!gmSettings().feature_roster_rotation) continue;
@@ -11439,7 +11453,7 @@ function createGame(host, $, notify) {
           continue;
         }
         if (block2.type === "enemies") {
-          applied += applyEnemiesBlock(block2.raw);
+          applied += applyEnemiesBlock(block2.raw, enemyBriefs);
           continue;
         }
         if (block2.type === "transfer") {
@@ -16085,10 +16099,10 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
       sound_enabled: "gm_setting_sound"
     };
     var defaultSettings = {
-      enabled: false,
-      // Explicit opt-in before automatic specialist calls.
+      enabled: true,
+      // Match Game Manager 1.75 on first use. Saved preferences win.
       auto_update: true,
-      // Parse AI tool-tags (change_values etc.) on received messages. Off while the system is a placeholder.
+      // Track completed exchanges automatically.
       debug_mode: false,
       open_panel_on_start: true,
       feature_bubble_button: false,
@@ -18679,6 +18693,7 @@ ${wish}`);
       renderButton();
     }
     init_progression();
+    init_characterSpawner();
     init_toolParser();
     init_context();
     init_constants();
@@ -22087,6 +22102,7 @@ ${m.text}`).join("\n"));
           logDebug(`[GM DIAG] agent pass: capturing baseline snapshot for message ${snapId} (chat.length=${st2.chat.length})`);
           captureSnapshot(snapId);
           applied = applyToolBlocks(blocks, { now: snapId });
+          await characterSpawner.finishEnemies();
           logDebug(`agent pass (${reason}): applied ${applied} change(s)`);
         } else {
           logDebug(`agent pass (${reason}): no changes reported`);
@@ -32973,7 +32989,7 @@ function setup(ctx) {
   }
   const card = (0, import_jquery.default)(`<section id="gm_extension_settings">
         <strong>Game Manager</strong>
-        <div>Assign saved connections to individual AI features. Automatic tracking can make extra model calls.</div>
+        <div>Assign saved connections to individual AI features. Automatic tracking starts on and can make extra model calls. Use the power button to pause.</div>
         <div>Place <code>{{gamemaster-low-priority}}</code> before chat history and <code>{{gamemaster-high-priority}}</code> near the final instructions in your preset.</div>
         <button type="button" id="gm_spindle_models">Models by feature</button>
         <button type="button" id="gm_spindle_settings">Game Manager settings</button>
@@ -32985,11 +33001,15 @@ function setup(ctx) {
   tools.find("#gm_toggle").on("click", () => open(false).catch(report));
   cleanups.push(toggle.onClick(() => open(false).catch(report)), configure.onClick(() => open(true).catch(report)));
   async function handle(msg) {
+    if (msg.type === "ready") {
+      const ack = !closing && current?.chatId === msg.chatId;
+      ctx.sendToBackend({ turnId: msg.turnId, chatId: msg.chatId, ack });
+      return;
+    }
     if (msg.type === "prepare") {
       let result = null;
       try {
         if (current?.chatId === msg.chatId) {
-          ctx.sendToBackend({ turnId: msg.turnId, chatId: msg.chatId, ack: true });
           await switching;
           if (current?.chatId === msg.chatId) result = await current.run((g) => g.prepare(msg));
         }

@@ -167,7 +167,7 @@ export function setup(ctx) {
     }
     const card = jq(`<section id="gm_extension_settings">
         <strong>Game Manager</strong>
-        <div>Assign saved connections to individual AI features. Automatic tracking can make extra model calls.</div>
+        <div>Assign saved connections to individual AI features. Automatic tracking starts on and can make extra model calls. Use the power button to pause.</div>
         <div>Place <code>{{gamemaster-low-priority}}</code> before chat history and <code>{{gamemaster-high-priority}}</code> near the final instructions in your preset.</div>
         <button type="button" id="gm_spindle_models">Models by feature</button>
         <button type="button" id="gm_spindle_settings">Game Manager settings</button>
@@ -180,11 +180,15 @@ export function setup(ctx) {
     cleanups.push(toggle.onClick(() => open(false).catch(report)), configure.onClick(() => open(true).catch(report)));
 
     async function handle(msg) {
+        if (msg.type === "ready") {
+            const ack = !closing && current?.chatId === msg.chatId;
+            ctx.sendToBackend({ turnId: msg.turnId, chatId: msg.chatId, ack });
+            return;
+        }
         if (msg.type === "prepare") {
             let result = null;
             try {
                 if (current?.chatId === msg.chatId) {
-                    ctx.sendToBackend({ turnId: msg.turnId, chatId: msg.chatId, ack: true });
                     await switching;
                     if (current?.chatId === msg.chatId) result = await current.run(g => g.prepare(msg));
                 }

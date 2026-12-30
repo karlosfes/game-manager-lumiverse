@@ -291,7 +291,7 @@ function applyEnemyInner(enemy, inner, attrs) {
 // Applies an <enemies> block: <enemy action="add|update|remove" name="...">.
 // add creates the enemy (restoring its archived sheet when the same enemy
 // reappears); remove archives it — never deletes — so it can come back.
-function applyEnemiesBlock(raw) {
+function applyEnemiesBlock(raw, enemyBriefs) {
     if (!raw) return 0;
     let applied = 0;
     ENEMY_RE.lastIndex = 0;
@@ -320,7 +320,7 @@ function applyEnemiesBlock(raw) {
             // flow instead (the nested tags here are skipped; the richer
             // brief comes via <new_characters> when the LLM uses it).
             if (spawnReviewEnabled()) {
-                characterSpawner.queueBrief({ name, kind: "enemy", details: "" });
+                characterSpawner.queueBrief(enemyBriefs.get(name.toLowerCase()) || { name, kind: "enemy" });
                 continue;
             }
             enemy = stateManager.addEnemy(name);
@@ -543,6 +543,17 @@ const BLOCK_CONTAINERS = {
 export function applyToolBlocks(blocks, { autoCreateChars = false, now = null } = {}) {
     let applied = 0;
     const cast = { leave: [], join: [] };
+    // Split tracker profiles can report the arrival first and the brief last.
+    // Supply the full description and level even when the name-only tag wins.
+    const enemyBriefs = new Map();
+    if (spawnReviewEnabled() && blocks.some(b => b.type === "enemies")) {
+        for (const block of blocks) {
+            if (block.type !== "new_characters") continue;
+            for (const brief of extractNewCharacterBriefs(block.raw)) {
+                if (brief.kind === "enemy") enemyBriefs.set(brief.name.toLowerCase(), brief);
+            }
+        }
+    }
     for (const block of blocks) {
         if (block.type === "scene_cast") {
             if (!gmSettings().feature_roster_rotation) continue;
@@ -565,7 +576,7 @@ export function applyToolBlocks(blocks, { autoCreateChars = false, now = null } 
         }
         // Enemies have their own nested format — handled separately.
         if (block.type === "enemies") {
-            applied += applyEnemiesBlock(block.raw);
+            applied += applyEnemiesBlock(block.raw, enemyBriefs);
             continue;
         }
         // Transfers move actors between party/roster/enemy — no per-action

@@ -466,15 +466,19 @@ function prepare(ctx, signal) {
       finish(null);
       send({ type: "cancel", turnId, chatId }, userId, session);
     };
-    let timer = setTimeout(() => finish(null), 2200);
+    let started = false;
+    let timer = setTimeout(() => finish(null), 8e3);
     const ack = () => {
+      if (started) return;
+      started = true;
       clearTimeout(timer);
-      timer = setTimeout(stop, 114e3);
+      timer = setTimeout(stop, 109e3);
+      send({ type: "prepare", turnId, chatId, generationType, dryRun, personaId, connectionId }, userId, session);
     };
     pending.set(turnId, { userId, session, chatId, finish, ack });
     signal?.addEventListener("abort", stop, { once: true });
     if (signal?.aborted) return stop();
-    send({ type: "prepare", turnId, chatId, generationType, dryRun, personaId, connectionId }, userId, session);
+    send({ type: "ready", turnId, chatId }, userId, session);
   });
 }
 api.registerContextHandler(async (ctx, signal) => {
