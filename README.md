@@ -6,6 +6,14 @@ Game Manager 0.2.0 ports [Game Manager 1.75 for SillyTavern](https://github.com/
 
 **New installations start with tracking off.** Choose saved connections and check costs first. Automatic turns can make additional model requests. Manual actions such as generating a skill tree can also make requests.
 
+## Android with a private GitHub repository
+
+If **Install from Source** says `could not read Username` and `terminal prompts disabled`, Android's bundled Git client has no GitHub sign-in. Logging in with the phone's browser will let you download a file, but the Git client runs separately. Avoid embedding a GitHub token in the URL because Git can store it on disk.
+
+**Use this device** users with a debuggable Android build can [download the Android installation kit](https://github.com/karlosfes/game-manager-lumiverse/raw/refs/heads/main/downloads/Game-Manager-Android.zip) while signed in. [Follow the USB instructions](docs/android-install.md) on a trusted computer with Python and Android Platform-Tools. The [installer source](downloads/install-android.py) copies the verified 0.2.0 package only for a first install. Then use **Spindle → Extensions → Add Extension → Import Local**. This button scans the server's app directory, so selecting an archive in the phone's Downloads folder is insufficient.
+
+If your app connects to a separate Lumiverse server, use the following steps on that server. For a public repository, Install from Source can clone without GitHub credentials.
+
 ## Install from GitHub
 
 The prebuilt extension is at the repository root. No build or changes to Lumiverse core are needed.
