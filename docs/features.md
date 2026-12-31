@@ -12,7 +12,8 @@ The [original README](https://github.com/closuretxt/game-manager-st/blob/b29e920
 | Roster and Enemies | Promote or bench allies, review proposed sheets, keep enemies in the archive, and restore them later |
 | Resource Manager and Custom | Track shared resources and campaign fields. Star values for persistent prompt context |
 | Chat mode sliders | Choose feature settings for this chat, including bonds, time, death, party lore and contest rules |
-| Composer | Insert skills or items into a draft. The lightning button toggles Quick Battle with combat enabled |
+| Actions | Resolve a skill or item using a saved connection or a local resource change. Costs, inventory and cooldowns apply to the selected character. The log holds the latest 30 actions. Undo covers the latest unchanged result in this session |
+| Composer | The lightning button toggles Quick Battle with combat enabled |
 | Message cards | Inspect odds, rolls and applied round effects. Quick Battle writes a plain-language result for later context and displays the round card in the chat |
 
 ## Model assignments
@@ -21,10 +22,10 @@ Choose a saved LLM connection at any level in **Models by feature**. Selections 
 
 | Picker tab | Tasks |
 | --- | --- |
-| Turns | Default connection, pre-pass router, post-pass tracker, manual rerun, dice and transactions |
+| Turns | Default connection, pre-pass router, post-pass tracker, manual rerun, dice, transactions, item use and skill use |
 | Router details | Action rewrite, skill suggestions, ally actions, roll decision, combat detection, other contest detection, warnings, relevant resources and story notes |
 | Tracker details | Resource changes, attributes, traits, inventory, allegiance, statuses, skill use, XP, custom fields, warnings, threads, enemies, recruits, name changes, roster, death, knockout, bonds, clock and router heat |
-| Scenario & sheets | Generate and refine scenarios, party members, enemies and skill trees. Complete a sheet, prepare an ally or enemy for review, or automatically create enemies |
+| Scenario & sheets | Generate and refine scenarios, party members, enemies and skill trees. Complete a sheet, prepare an ally or enemy for review, automatically create enemy sheets or roll a random encounter |
 | Combat | Combat default, legacy allies, enemy actions, legacy clash resolution and fight oracle |
 | Other contests | Rivals and oracle for races and scored rounds, plus the challenge oracle |
 
@@ -40,7 +41,7 @@ For deep context, the named-outlet filter applies to entries with an outlet name
 
 ## Testing a configuration
 
-1. Start with a spare chat. Add both preset macros as described in the README. Save a default and a different dice connection, then reopen the picker to confirm them.
+1. Start with a spare chat. Check the Auto-inject switch in the panel. Save a default and a different dice connection, then reopen the picker to confirm them.
 2. Enable Game Manager and apply a scenario. Star one shared resource and open a prompt preview. It should show persistent context without charging for a roll.
 3. Try an uncertain action. Compare the displayed roll to the high-priority result in the story prompt. Check your provider logs to confirm the assigned connections.
 4. Regenerate the answer. The same action result should carry over. Navigate back to the first swipe to check its saved state.

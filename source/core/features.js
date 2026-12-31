@@ -287,3 +287,22 @@ export function gmSettings() {
     }
     return _proxy;
 }
+
+// Automation preferences follow the campaign through swipe changes.
+export function automation() {
+    const saved = chatBucket()?.automation;
+    return {
+        autoExtend: saved?.autoExtend === true,
+        encounters: saved?.encounters === true,
+        chance: Math.min(100,Math.max(1,Math.trunc(Number(saved?.chance) || 15))),
+        limit: Math.min(12,Math.max(1,Math.trunc(Number(saved?.limit) || 3))),
+        theme: String(saved?.theme || "").slice(0,200)
+    };
+}
+
+export function configureAutomation(options) {
+    const bucket = chatBucket(true);
+    if (!bucket) return;
+    bucket.automation = { ...automation(), ...options };
+    saveChat();
+}

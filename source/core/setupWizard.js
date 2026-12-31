@@ -783,6 +783,7 @@ export function applyProposal(proposal, mode = "replace") {
         d.sharedResources = [];
         d.custom = [];
         d.warnings = [];
+        delete d.actions;
         d.activeCharacterId = null;
         // A replaced scenario takes the proposal's relationship bars.
         if (proposal.bonds?.length) stateManager.setBondDefs([]);

@@ -42,7 +42,7 @@ export async function start(host) {
         close.trigger("focus");
     }
     $("#gm_settings_open").on("click", settings);
-    $("#gm_choose_models").on("click", host.showModels);
+    $("#gm_choose_models, #gm_panel_models").on("click", host.showModels);
     await loadSettings();
     initSettingsListeners();
     settingsUI.init();
@@ -50,7 +50,7 @@ export async function start(host) {
     notifications.init();
     mainPanel.init();
     bubbleButton.init();
-    hotbar.init();
+    hotbar.init((actor,entry,kind)=>mainPanel.showAction(actor,entry,kind));
     initBondLines();
     initQuickBattle();
     initRouterHeat();
@@ -58,6 +58,19 @@ export async function start(host) {
     noteChat();
 
     const settingsData = extension_settings.GameManager;
+    const injectionSwitch = () => {
+        $("#gm_auto_inject").prop("checked", settingsData.auto_inject && settingsData.feature_injection);
+        $("#gm_setting_auto_inject").prop("checked", settingsData.auto_inject && settingsData.feature_injection);
+    };
+    $("#gm_auto_inject").on("change", function () {
+        $("#gm_setting_auto_inject").prop("checked", this.checked).trigger("change");
+    });
+    $("#gm_setting_auto_inject").on("change", function () {
+        if (this.checked && !settingsData.feature_injection) $("#gm_setting_feat_injection").prop("checked",true).trigger("change");
+        injectionSwitch();
+    });
+    $("#gm_setting_feat_injection").on("change", injectionSwitch);
+    injectionSwitch();
     const power = () => {
         $("#gm_toggle").toggleClass("gm_on", !!settingsData.enabled);
         $("#gm_off_notice").toggle(!settingsData.enabled);
@@ -96,6 +109,10 @@ export async function start(host) {
 
     return {
         snapshot, settings, toggle: () => mainPanel.toggle(),
+        async changePersona(personaId) {
+            const persona = await st.call("persona", { personaId });
+            if (host.alive()) Object.assign(st, { persona, name1: persona?.name || "Player" });
+        },
         async prepare(req) {
             if (!settingsData.enabled) return {};
             if (!req.dryRun) {
@@ -111,6 +128,7 @@ export async function start(host) {
                 .filter(c => c.name && c.state?.mode !== "dead")
                 .map(({ name, aliases }) => ({ name, aliases })) : [];
             return {
+                autoInject: !!(settingsData.auto_inject && settingsData.feature_injection),
                 party, lastId: st.chat.at(-1)?.id, bonds: bondLines(),
                 quick: req.dryRun ? null : takeQuickReply(req.generationType),
                 low: buildLowPriority(), high: req.dryRun ? "" : consumeHigh()
@@ -121,7 +139,7 @@ export async function start(host) {
             await refresh();
             const i = st.chat.findIndex(m => m.id === event.messageId);
             if (i < 0 || i !== st.chat.length - 1 || st.chat[i].is_system) return;
-            await handlePostTurn(i);
+            await handlePostTurn(i, event.generationType);
             restore();
         },
         quick(event) {
@@ -138,6 +156,9 @@ export async function start(host) {
                 const quick = st.chat[i]?.gm_quick;
                 if (quick && quick.swipe === event.swipeId) delete st.chat[i].gm_quick;
                 else if (quick && quick.swipe > event.swipeId) quick.swipe--;
+                const encounter = st.chat[i]?.gm_encounter;
+                if (encounter?.swipe === event.swipeId) delete st.chat[i].gm_encounter;
+                else if (encounter && encounter.swipe > event.swipeId) encounter.swipe--;
                 const versions = st.chatMetadata.game_manager.snapshots?.[i]?.versions;
                 for (const record of [versions, st.chat[i]?.gm_bond, st.chat[i]?.gm_log]) {
                     if (!record) continue;

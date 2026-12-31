@@ -143,3 +143,74 @@
     #gm_models footer { gap:5px; }
     #gm_models footer button { flex-shrink:0; }
 }
+
+/* Shortcuts remain in reach when a long sheet scrolls. */
+#gm_controls, .gm_act_row, .gm_act_check, .gm_tree_auto, #gm_controls label {
+    display:flex; align-items:center; gap:8px; min-width:0;
+}
+#gm_controls {
+    flex:none; justify-content:space-between; border-top:1px solid #ffffff1c;
+    padding:6px 3px 0; color:#ddddea; font-size:12px;
+}
+#gm_controls label, #gm_host .gm_tree_auto, #gm_host .gm_act_check { cursor:pointer; min-height:28px }
+#gm_host #gm_auto_inject {
+    cursor:pointer; appearance:none; width:30px; height:17px; border-radius:20px;
+    margin:0; padding:0; background:#565a67; border:0; display:block; transition:background .15s;
+}
+#gm_auto_inject::before {
+    content:""; display:block; width:13px; height:13px; margin:2px;
+    border-radius:100%; background:white; transition:transform .15s;
+}
+#gm_host #gm_auto_inject:checked { background:#bd4846 }
+#gm_auto_inject:checked::before { transform:translateX(13px) }
+#gm_host #gm_panel_models, #gm_host button.gm_hotbar_add {
+    border:0; color:#efedf8; background:#ffffff0d; padding:6px 10px; cursor:pointer;
+    font-weight:600; border-radius:6px; opacity:1; margin:0; font-size:12px;
+}
+#gm_panel_models i { margin-right:4px }
+#gm_host #gm_panel_models:hover, #gm_host button.gm_hotbar_add:hover { background:#ffffff20 }
+#gm_host #gm_tab_bar .gm_tab { flex:none }
+#gm_host .gm_actions, #gm_host .gm_act_box { display:grid; min-width:0; gap:10px; grid-template-columns:minmax(0,1fr) }
+#gm_host .gm_act_box {
+    padding:12px; border:1px solid #ffffff20; border-radius:10px; background:#141723a8;
+    font-size:13px; color:#edeef8; overflow-wrap:anywhere;
+}
+#gm_host .gm_encounters { margin-bottom:12px }
+#gm_host .gm_act_row { justify-content:space-between; gap:8px; flex-wrap:wrap }
+#gm_host .gm_act_row b { flex:1; font-size:14px }
+#gm_host .gm_act_field { flex:1; min-width:98px; display:grid; gap:4px; color:#ced1dd; font-size:12px }
+#gm_host .gm_act_box :is(input:not([type=checkbox]),select) {
+    width:100%; background:#0e111b; border-color:#ffffff24; min-height:35px; font-size:13px; color:#f6f5fa;
+}
+#gm_host .gm_act_box :is(input,select,button):focus-visible, #gm_controls :focus-visible { outline:2px solid #ff9e94; outline-offset:2px }
+#gm_host .gm_act_box .menu_button, #gm_host .gm_sheet_use {
+    display:inline-flex; align-items:center; gap:6px; min-width:auto; min-height:30px; margin:0; font-size:12px;
+}
+#gm_host .gm_act_box .gm_act_primary { background:#b84142; font-weight:600; width:100%; min-height:38px; font-size:14px }
+#gm_host .gm_act_box .gm_act_primary:hover { background:#ca4a49 }
+#gm_host .gm_act_box button:disabled { opacity:.48; cursor:default }
+#gm_host .gm_act_hint { font-size:12px; line-height:1.45; color:#b9bdcf }
+#gm_host .gm_act_box .gm_act_error { color:#ffafa4 }
+#gm_host .gm_act_record { display:grid; gap:4px; border-top:1px solid #ffffff1c; padding:9px 0 3px }
+#gm_host .gm_act_record strong { color:#ffc1ae }
+#gm_host .gm_act_description { max-height:8em; overflow:auto; white-space:pre-wrap; line-height:1.5 }
+#gm_host .gm_tree_auto { font-size:12px; color:#dedfee }
+#gm_host .gm_stree { background:#171b28; max-height:92dvh }
+#gm_host .gm_stree_header_row, #gm_host .gm_stree_tools { flex-wrap:wrap }
+#gm_host .gm_stree_title { min-width:0; overflow-wrap:anywhere }
+@media (max-width:520px) {
+    #gm_host .gm_stree_header { padding:8px; gap:4px }
+    #gm_host .gm_stree_header_row .gm_stree_title { flex:1 }
+    #gm_host .gm_stree_header_row .gm_stree_spacer { display:none }
+    #gm_host .gm_stree_tools .gm_small_btn { font-size:11px; padding:5px }
+}
+#gm_host .gm_stree_node_name {
+    background:#141620; opacity:1; color:#dbdeea; width:fit-content;
+    max-width:calc(100% - 4px); padding:1px 4px; margin:auto; border-radius:4px;
+    font-size:11px; overflow-wrap:anywhere;
+}
+@media (max-width:560px) {
+    #gm_host .gm_stree_tier_label { width:44px; font-size:9px }
+}
+#gm_host .gm_stree_header { flex:none; max-height:42dvh; overflow:auto }
+#gm_host .gm_stree_footer { max-height:36dvh; overflow:auto; flex:none }

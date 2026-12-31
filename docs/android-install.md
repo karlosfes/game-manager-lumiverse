@@ -1,4 +1,4 @@
-Game Manager 0.2.1 for Lumiverse Android
+Game Manager 0.3.0 for Lumiverse Android
 ========================================
 
 Use this for a first installation on your own phone with "Use this device".

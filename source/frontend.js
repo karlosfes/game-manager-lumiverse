@@ -63,9 +63,13 @@ export function setup(ctx) {
         const host = {
             chatId, dom: ctx.dom, alive: () => active,
             activeConnection, showModels: models.open,
+            perform: fn => controller.run(() => fn()),
             composer: ctx.host?.capabilities?.["composer-v1"] >= 1 ? ctx.composer : null,
             call(method, data, onChunk) {
                 if (!active) throw new Error("Chat closed");
+                if (method === "load" || method === "scene") {
+                    data = { ...data, personaId: data?.personaId || ctx.state.get("persona.activeId") };
+                }
                 return rpc(chatId, method, data, onChunk);
             },
             async replace(manager) {
@@ -104,7 +108,7 @@ export function setup(ctx) {
             });
             return saving;
         }
-        return {
+        const controller = {
             chatId,
             async start() {
                 host.loaded = await host.call("load");
@@ -117,6 +121,7 @@ export function setup(ctx) {
                 const next = actions.then(async () => {
                     if (!game || !active) return;
                     await flush();
+                    if (!active) return;
                     busy = true;
                     try {
                         return await fn(game);
@@ -137,6 +142,7 @@ export function setup(ctx) {
                 return done;
             }
         };
+        return controller;
     }
 
     function select(chatId, discard = false) {
@@ -167,8 +173,7 @@ export function setup(ctx) {
     }
     const card = jq(`<section id="gm_extension_settings">
         <strong>Game Manager</strong>
-        <div>Assign saved connections to individual AI features. Automatic tracking starts on and can make extra model calls. Use the power button to pause.</div>
-        <div>Place <code>{{gamemaster-low-priority}}</code> before chat history and <code>{{gamemaster-high-priority}}</code> near the final instructions in your preset.</div>
+        <div>Automatic tracking makes extra model requests and may incur charges.</div>
         <button type="button" id="gm_spindle_models">Models by feature</button>
         <button type="button" id="gm_spindle_settings">Game Manager settings</button>
     </section>`);
@@ -228,6 +233,15 @@ export function setup(ctx) {
     cleanups.push(ctx.onBackendMessage(msg => { if (msg) handle(msg).catch(report); }));
     cleanups.push(ctx.state.subscribe("chat.active", ({ chatId }) => {
         if (current?.chatId !== chatId) select(chatId);
+    }));
+    cleanups.push(ctx.state.subscribe("persona.activeId", personaId => {
+        const target = current;
+        if (!target) return;
+        switching.then(() => {
+            if (target === current && ctx.state.get("persona.activeId") === personaId) {
+                return target.run(g => g.changePersona(personaId));
+            }
+        }).catch(report);
     }));
     cleanups.push(ctx.state.subscribe("connections.active", models.refresh));
     cleanups.push(ctx.state.subscribe("connections.profiles", models.refresh));

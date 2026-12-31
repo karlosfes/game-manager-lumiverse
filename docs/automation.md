@@ -1,6 +1,6 @@
 # What runs automatically
 
-The power button controls Game Manager across chats. New installations start with **Enabled**, **Pre-pass router** and **Agentic updates** on. Version 0.2.1 respects a saved off switch. To resume an older game, switch on all three. Install the [two preset macros](../README.md#first-campaign) so the narrator sees the results.
+The power button controls Game Manager across chats. New installations start with **Enabled**, **Pre-pass router** and **Agentic updates** on. Version 0.3.0 respects a saved off switch. To resume an older game, switch on all three. **Auto-inject** supplies [missing prompt blocks](../README.md#first-campaign) by default. The preset remains unchanged.
 
 Choose saved connections in **Settings → Extensions → Game Manager → Models by feature** before your first message. If you leave everything inherited, the active connection handles the work. The router and tracker can each make a request on top of the story. Dice, combat and generated sheets can add calls. Assigning parts of a pass to other connections adds one call per distinct additional connection in that pass.
 
@@ -14,6 +14,7 @@ Choose saved connections in **Settings → Extensions → Game Manager → Model
 | Story reply of at least 100 characters after trimming | The tracker reads the exchange and updates the enabled parts of the game. This can include resources, attributes, traits, items, statuses, skills, cooldowns, XP, custom fields, warnings and threads. |
 | Changes to the cast | The tracker can rename someone, change sides, archive an enemy, record a knockout, clear it or record death. Roster rotation can bench and return allies. |
 | Bonds or time enabled | The tracker can add or resolve relationship threads, advance the clock, maintain schedules and create or resolve plans. These features and roster rotation are opt-in. |
+| Random encounters enabled | Eligible tracked turns have a configurable chance of generating a new enemy. The defaults are 15% and a limit of three active enemies. The roll skips active contests, turns with reported arrivals, regenerations and manual reruns. This option starts off. |
 | A fight or other contest | Enabled rules determine which models run. These can include enemy or rival actions, an oracle for the current contest, or ally actions and a clash resolver in legacy combat. Quick Battle can replace the story with a local round summary. |
 | Router Heat enabled | The tracker can put the router to sleep. A quiet action skips routing. A new enemy, a named skill or resource, or a fight or trade action can wake it. |
 | Greeting, short reply or completed Quick Battle summary | No automatic post-pass tracker call. A short reply can still have a pre-pass on the player action. |
@@ -23,7 +24,7 @@ Choose saved connections in **Settings → Extensions → Game Manager → Model
 - **New ally or enemy** — With Spawn review on, the tracker creates a review chip. Opening it requests the sheet. Review, refine and apply it, or dismiss it. With Spawn review off, the enemy tracker can add a minimal enemy directly.
 - **Automatic enemy sheets** — Enable **Dyn Enemy Creation** alongside **Spawn review**, **Enemies**, the character creator and agentic updates. A detected enemy then gets a generated sheet without an approval step. This option starts off, matching SillyTavern. Allies still use review.
 - **Setup and Auto Build** — Start Setup Scenario to get a proposed party and campaign. Promoting a lightweight roster ally can leave a Needs build banner. Choose **Auto Build** to generate the missing sheet from the ally's note and review it before applying.
-- **Skill trees** — Open **Skills → Skill Tree** to generate a segment. Edit mode also provides refinement and revert.
+- **Skill trees** — Open **Skills → Skill Tree** to generate a segment. The optional per-chat Auto-extend setting generates six more tiers after the first unlock on the last tier. An incomplete segment can trigger one retry. Edit mode also provides refinement and revert.
 - **Rerun** — The button rechecks the last answer from its baseline. It can use its own model. Normal tracking runs without pressing it.
 
 ## Browser comparison
@@ -46,5 +47,7 @@ The comparison used [Game Manager 1.75](https://github.com/closuretxt/game-manag
 - In the original, an amount-free payment raised a missing `getContext` error. A sleeping router also encountered a status-bubble error when waking during a notification. Lumiverse completed the accountant call and the named-skill wake-up in those cases.
 - SillyTavern saved energy values of 5 and 6 for two swipes. Navigating back left the displayed state at 6 in the tested version. Lumiverse restored 5 and then 6 without repeating the payment or making another model request.
 - The original could save a swipe before a dynamic enemy sheet arrived. Lumiverse waits for the sheet and coalesces duplicate reports for the same enemy within the turn.
+
+Additional Lumiverse checks for 0.3.0 covered per-chat persona selection, six tiers expanding to twelve, item and skill use with an unsent draft, undo, random enemies, distinct saved connections and prompt injection with zero, one and two preset macros. The model responses were scripted.
 
 The [regression tests](../source/tests/automation.test.js) can be run with `npm test` from `source/`. The browser comparison exercises the integrations with controlled replies. It does not establish model quality, physical Android behavior, group chat behavior or parity for every rules combination. Keep the active chat open while the models work.

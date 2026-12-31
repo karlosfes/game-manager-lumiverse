@@ -9,6 +9,7 @@
 // tagged with from_tree, so they surface everywhere (injection, lists) for
 // free — the tree structure itself is NEVER injected into the story prompt.
 
+import { getContext } from "../host/context.js";
 import { gmSettings } from "./features.js";
 import { logDebug } from "./debug.js";
 import { stateManager } from "./stateManager.js";
@@ -22,6 +23,7 @@ import { scenarioBriefBlock } from "./scenarioBrief.js";
 
 // Tiers generated per LLM call (passives make long segments work fine).
 const SEGMENT_TIERS = 6;
+const generating = new Set();
 const NODE_TYPES = ["active", "passive", "stat", "upgrade"];
 
 function settings() {
@@ -43,6 +45,7 @@ function charSummary(char) {
     const track = progression.trackOf(char);
     const lines = [
         `<char name="${escAttr(char.name)}" level="${track.level}" skill_points="${track.skill_points}">`,
+        `<resources>${(char.resources || []).map(r => escAttr(r.name)).join(", ") || "none"}</resources>`,
         `<attributes>${(char.attributes || []).map(a => `${a.name} ${a.value}`).join(", ")}</attributes>`,
         `<skills>${(char.skills || []).map(s => skillXml(s)).join("") || "none"}</skills>`,
         `<passives>${(char.passives || []).map(p => passiveXml(p)).join("") || "none"}</passives>`,
@@ -75,12 +78,37 @@ export const skillTree = {
     // Generates the next six-tier segment. Returns
     // the new nodes or null on failure. `userWish` is the player's optional
     // "want anything in specific?" input (also used as refine feedback).
-    async generateSegment(charId, userWish = "", previousSegment = null) {
-        if (!this.isEnabled()) return null;
-        const char = stateManager.getCharacter(charId);
-        const tree = this.ensureTree(charId);
-        if (!char || !tree) return null;
+    busy(charId) { return generating.has(charId); },
 
+    async generateSegment(charId, userWish = "", previousSegment = null, replace = false) {
+        if (!this.isEnabled() || !settings().enabled || this.busy(charId)) return null;
+        const char = stateManager.getCharacter(charId);
+        const live = this.ensureTree(charId);
+        if (!char || !live) return null;
+        generating.add(charId);
+        try {
+            // The live tree and points stay intact until a replacement validates.
+            const before = JSON.stringify(live);
+            const base = replace ? 0 : live.generated_tiers - (previousSegment ? SEGMENT_TIERS : 0);
+            if (base < 0 || (previousSegment && live.nodes.some(n => n.tier > base && n.unlocked))) return null;
+            const tree = { generated_tiers:base, nodes:replace ? [] : live.nodes.filter(n => n.tier <= base) };
+            const nodes = await this._requestSegment(char, tree, userWish, previousSegment);
+            if (!nodes || !getContext().alive() || !settings().enabled || !this.isEnabled() ||
+                stateManager.getCharacter(charId)?.skillTree !== live || JSON.stringify(live) !== before) return null;
+            if (replace) this.resetTree(charId);
+            live.nodes = tree.nodes.concat(nodes);
+            live.generated_tiers = base + SEGMENT_TIERS;
+            stateManager.emitChange("skill_tree_generated");
+            return nodes;
+        } catch (e) {
+            console.error("[Game Manager] skill tree generation failed:", e);
+            return null;
+        } finally {
+            generating.delete(charId);
+        }
+    },
+
+    async _requestSegment(char, tree, userWish, previousSegment) {
         const cfg = progression.getConfig();
         const frontier = tree.nodes.filter(n => Math.trunc(Number(n.tier) || 0) === tree.generated_tiers);
         // Refine pass: the segment being replaced is fed back so the LLM
@@ -99,7 +127,7 @@ export const skillTree = {
                 "",
             ] : []),
             "Output ONLY a <skilltree> block, one <node/> per skill tree node:",
-            '<skilltree><node id="n1" tier="4" cost="1" requires="n0" type="upgrade" target="Fireball" name="Greater Fireball" description="+1 target, halved cost"/></skilltree>',
+            '<skilltree><node id="n1" tier="4" cost="1" requires="n0" type="upgrade" target="Fireball" name="Greater Fireball" use_cost="3 Mana" description="+1 target, now costs 3 Mana."/></skilltree>',
             "",
             "Rules:",
             '- type is one of: "upgrade" (improves an EXISTING skill — set target="<exact skill name>"; description states exactly what changes and how the skill reads after the upgrade), "active" (brand-new skill the character deliberately uses in play), "passive" (permanent effect, no activation needed), "stat" (raises an attribute — description MUST read like "Strength +1").',
@@ -110,6 +138,7 @@ export const skillTree = {
             "- tier: integers continuing from the frontier given below. Produce exactly 6 tiers, 3-5 nodes per tier.",
             "- cost: skill points, integer >= 1, set by the node's POWER (not its position): incremental or utility effects cost 1-2, solid build-defining effects 3-4, powerful signature effects 5-6, and only truly transformative capstones go higher.",
             "- requires: space-separated node ids that must be unlocked first (frontier nodes and/or same-segment nodes). Segment-entry nodes should chain from the frontier when it makes sense; every deeper node must depend on at least one earlier node, and no single node may be the sole gateway to an entire tier.",
+            '- For active skills set use_cost="3 Mana" (an integer followed by an exact resource name from the sheet, or "Free") and cooldown="2" (turns). For upgrades include these attributes ONLY when changing that value. Supply the new absolute value. Keep cost for the skill point price.',
             "- ACTIVE SKILL USAGE: an active node's description must read like a usable skill — what the character does, the concrete effect, and any resource cost — and MUST end with \"Cooldown: N turns\" (1 turn = 1 player message). N is never below 2 and scales with strength: minor or utility effects 2, solid combat effects 3, powerful effects 4, transformative capstones 5 or more. Never omit the cooldown and never phrase it differently.",
             "- Descriptions have no length limit, but state exact numbers (damage, targets, duration, bonuses) — never vague quantifiers like \"some\", \"a bit\" or \"chance to\".",
             "- Respect the character's sheet, world and the user's wish. Keep names short.",
@@ -149,30 +178,21 @@ export const skillTree = {
         // Closing recency anchor at the VERY bottom of the full prompt.
         userParts.push("Reminder: whatever else you write, deliver the nodes inside <skilltree>...</skilltree> — that block is what the system reads.");
 
-        try {
-            const reply = await generateFor(previousSegment ? "skillsRefine" : "skills", [
-                { role: "system", content: systemPrompt },
-                { role: "user", content: userParts.join("\n\n") },
-            ]);
-            const nodes = this._parseTreeXml(String(reply || ""), tree, char);
-            if (!nodes.length) {
-                logDebug("skillTree: no usable <skilltree> nodes in reply");
-                return null;
-            }
-            tree.nodes.push(...nodes);
-            tree.generated_tiers += SEGMENT_TIERS;
-            stateManager.emitChange("skill_tree_generated");
-            logDebug(`skillTree: generated ${nodes.length} nodes for ${char.name} (frontier now tier ${tree.generated_tiers})`);
-            return nodes;
-        } catch (e) {
-            console.error("[Game Manager] skill tree generation failed:", e);
-            return null;
+        const messages = [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userParts.join("\n\n") },
+        ];
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const reply = await generateFor(refining ? "skillsRefine" : "skills", messages);
+            if (!getContext().alive() || !reply) return null;
+            const nodes = this._parseTreeXml(String(reply), tree, char);
+            if (new Set(nodes.map(n => n.tier)).size === SEGMENT_TIERS) return nodes;
+            messages.push({ role:"assistant", content:String(reply).slice(0, 16000) },
+                { role:"user", content:`The tree is incomplete. Return the complete XML with named nodes for every tier from ${tree.generated_tiers + 1} through ${tree.generated_tiers + SEGMENT_TIERS}. Use unique IDs and only earlier tiers as prerequisites.` });
         }
+        return null;
     },
 
-    // Extracts <skilltree> nodes from an LLM reply and sanitizes them against
-    // the existing tree: tiers clamped to the next segment, requires must
-    // reference existing/accepted nodes, costs >= 1, ids deduped.
     _parseTreeXml(reply, tree, char) {
         const blockMatch = /<skilltree>([\s\S]*?)<\/skilltree>/i.exec(reply);
         const body = blockMatch ? blockMatch[1] : reply;
@@ -185,13 +205,13 @@ export const skillTree = {
         let m;
         while ((m = nodeRe.exec(body)) !== null) {
             const attrs = {};
-            const attrRe = /([a-zA-Z_]+)\s*=\s*"([^"]*)"/g;
+            const attrRe = /([a-zA-Z_]+)\s*=\s*(["'])(.*?)\2/gs;
             let a;
-            while ((a = attrRe.exec(m[1] || "")) !== null) attrs[a[1].toLowerCase()] = a[2];
+            while ((a = attrRe.exec(m[1] || "")) !== null) attrs[a[1].toLowerCase()] = a[3].replace(/&quot;/g, '"').replace(/&amp;/g, "&");
             const bodyText = String(m[2] ?? "").trim();
 
-            let type = NODE_TYPES.includes(String(attrs.type || "").toLowerCase())
-                ? String(attrs.type).toLowerCase() : "passive";
+            const rawType = String(attrs.type || "").toLowerCase();
+            let type = rawType === "skill" ? "active" : NODE_TYPES.includes(rawType) ? rawType : "passive";
             // Upgrades must target an existing skill; otherwise they degrade
             // to a plain passive so the tree never references ghosts.
             let target = String(attrs.target || "").trim();
@@ -206,32 +226,38 @@ export const skillTree = {
             }
             let tier = Math.trunc(Number(attrs.tier));
             if (!Number.isFinite(tier)) tier = baseTier + out.length + 1; // fallback: fill sequentially
-            tier = Math.min(baseTier + SEGMENT_TIERS, Math.max(baseTier + 1, tier));
-            const cost = Math.max(1, Math.trunc(Number(attrs.cost) || 1));
-            const name = String(attrs.name || "").trim() || "New Node";
-            const description = String(attrs.description ?? bodyText ?? "").trim();
-
-            // Dedupe ids: keep the LLM's id when free, otherwise mint a new
-            // one and remember the mapping so requires keep pointing right.
-            let id = String(attrs.id || "").trim();
-            if (!id || existing.has(id)) {
-                idMap.set(id, null); // placeholder; remapped after minting
-                const minted = genId();
-                idMap.set(attrs.id, minted);
-                id = minted;
-            }
+            if (tier <= baseTier || tier > baseTier + SEGMENT_TIERS || !attrs.name?.trim()) continue;
+            if (out.filter(n => n.tier === tier).length >= 6) continue;
+            const cost = Math.min(999, Math.max(1, Math.trunc(Number(attrs.cost) || 1)));
+            const name = attrs.name.trim();
+            const description = String(attrs.description || bodyText).trim();
+            const rawId = String(attrs.id || "").trim();
+            const id = !rawId || existing.has(rawId) ? genId() : rawId;
+            if (rawId && !idMap.has(rawId)) idMap.set(rawId,id);
             existing.add(id);
-
-            out.push({ id, name, tier, cost, requiresRaw: String(attrs.requires || ""), type, target, description, unlocked: false });
+            const node = { id, name, tier, cost, requiresRaw:String(attrs.requires || ""), type, target, description, unlocked:false };
+            if (type === "active" || type === "upgrade") {
+                if (attrs.use_cost?.trim()) node.useCost = attrs.use_cost.trim();
+                if (/^\d{1,3}$/.test(attrs.cooldown)) node.cooldown = Number(attrs.cooldown);
+            }
+            out.push(node);
         }
 
-        // Second pass: sanitize requires (must reference existing nodes, never self).
+        // Some models restart node IDs at each frontier. Resolve local parents
+        // first, then older nodes, and never accept a cycle or forward edge.
+        const byId = new Map([...tree.nodes, ...out].map(n => [n.id,n]));
         for (const node of out) {
-            const raw = node.requiresRaw;
+            const parents = node.requiresRaw.split(/[\s,]+/).filter(Boolean).map(id => {
+                const local = byId.get(idMap.get(id));
+                return local?.tier < node.tier ? local : byId.get(id);
+            }).filter(parent => parent?.tier < node.tier);
+            node.requires = [...new Set(parents.map(n => n.id))];
             delete node.requiresRaw;
-            node.requires = raw.split(/\s+/)
-                .map(r => idMap.get(r) ?? r)
-                .filter(r => r && r !== node.id && existing.has(r) && (tree.nodes.some(n => n.id === r) || out.some(n => n.id === r)));
+            if (!node.requires.length && node.tier > baseTier + 1) {
+                const previous = out.filter(n => n.tier === node.tier - 1);
+                const branch = out.filter(n => n.tier === node.tier).indexOf(node);
+                if (previous.length) node.requires.push(previous[branch % previous.length].id);
+            }
         }
         return out;
     },
@@ -242,6 +268,7 @@ export const skillTree = {
     // syncs the reward into the sheet. Returns { ok, reason }.
     unlock(charId, nodeId) {
         if (!this.isEnabled()) return { ok: false, reason: "Skill trees are disabled." };
+        if (this.busy(charId)) return { ok:false, reason:"Wait for the new tiers to finish." };
         const char = stateManager.getCharacter(charId);
         const tree = char?.skillTree;
         const node = tree?.nodes?.find(n => n.id === nodeId);
@@ -255,16 +282,19 @@ export const skillTree = {
         }
         for (const rid of node.requires || []) {
             const req = tree.nodes.find(n => n.id === rid);
-            if (req && !req.unlocked) {
-                return { ok: false, reason: `Requires "${req.name}" first.` };
+            if (!req?.unlocked) {
+                return { ok: false, reason: `Requires "${req?.name || rid}" first.` };
             }
         }
         if (!progression.spendPoints(charId, cost)) {
             return { ok: false, reason: "Could not spend skill points." };
         }
 
-        node.unlocked = true;
+        // Reward helpers can emit intermediate UI updates. Publish the
+        // unlock only after the reward is complete so auto-extension reads
+        // a stable frontier and doesn't mistake that reward for a later edit.
         this._syncReward(char, node);
+        node.unlocked = true;
         stateManager.emitChange("skill_tree_unlock");
         return { ok: true };
     },
@@ -278,8 +308,9 @@ export const skillTree = {
             // "Cooldown: N turns" — parse it here so the code-controlled
             // cooldown engine actually enforces it (minimum 2 turns).
             const cdMatch = /cooldown:\s*(\d+)/i.exec(String(node.description || ""));
-            const cooldown = Math.max(2, Math.trunc(Number(cdMatch?.[1]) || 0));
-            const entry = stateManager.addEntry(char.id, "skill", { name: node.name, description: node.description, cooldown, silent: true, ...tag });
+            const cooldown = Math.max(2, node.cooldown ?? (Number(cdMatch?.[1]) || 0));
+            const cost = node.useCost || /\b(?:costs?|spends?)[: ]+([0-9]+\s+[\p{L}]+(?: [\p{L}]+)?)(?=[.,;\n]|$)/iu.exec(node.description)?.[1] || "";
+            const entry = stateManager.addEntry(char.id, "skill", { name: node.name, description: node.description, cooldown, cost, ...tag });
             node.applied = { kind: "entry", type: "skill", entryId: entry?.id };
         } else if (node.type === "passive") {
             const entry = stateManager.addEntry(char.id, "passive", { name: node.name, ptype: "special", description: node.description, silent: true, ...tag });
@@ -290,7 +321,16 @@ export const skillTree = {
             const skill = (char.skills || []).find(sk => String(sk.name).toLowerCase() === String(node.target || "").toLowerCase());
             if (skill) {
                 node.applied = { kind: "upgrade", entryId: skill.id, previousDescription: skill.description ?? "" };
-                skill.description = [String(skill.description || "").trim(), `[${node.name}] ${node.description}`].filter(Boolean).join("\n");
+                // Keep concrete costs and cooldowns in sync with the upgrade.
+                // Independent branches can modify the same field in any order.
+                const applied = node.applied;
+                applied.order = 1 + Math.max(0,...char.skillTree.nodes.map(n => n.applied?.order || 0));
+                for (const [key, value] of [["cost",node.useCost],["cooldown",node.cooldown]]) {
+                    if (value == null) continue;
+                    applied[key] = { before:skill[key] ?? (key === "cost" ? "" : 0), value };
+                    skill[key] = value;
+                }
+                skill.description = [String(skill.description || "").trim(), `[${node.name}] ${node.description}`.trim()].filter(Boolean).join("\n");
             } else {
                 // Target vanished since generation — grant it as its own skill.
                 const entry = stateManager.addEntry(char.id, "skill", { name: node.name, description: node.description, silent: true, ...tag });
@@ -334,7 +374,18 @@ export const skillTree = {
                 if (skill.from_tree === node.id) {
                     stateManager.removeEntry(char.id, "skill", skill.id);
                 } else {
-                    skill.description = applied.previousDescription;
+                    for (const key of ["cost","cooldown"]) {
+                        if (!applied[key]) continue;
+                        const next = char.skillTree.nodes.map(n=>n.applied)
+                            .filter(a=>a?.entryId === skill.id && a[key] && a.order > applied.order)
+                            .sort((a,b)=>a.order-b.order)[0];
+                        if (next) {
+                            if (next[key].before === applied[key].value) next[key].before = applied[key].before;
+                        } else if (skill[key] === applied[key].value) skill[key] = applied[key].before;
+                    }
+                    const note = `[${node.name}] ${node.description}`.trim();
+                    const text = String(skill.description || "");
+                    if (text.includes(note)) skill.description = text.replace(note, "").replace(/\n\n/g, "\n").trim();
                 }
             }
         } else if (applied.kind === "delta") {
@@ -349,6 +400,7 @@ export const skillTree = {
         const tree = char?.skillTree;
         const node = tree?.nodes?.find(n => n.id === nodeId);
         if (!node || !node.unlocked) return false;
+        if (tree.nodes.some(n => n.unlocked && n.requires?.includes(nodeId))) return false;
         this._unsyncReward(char, node);
         node.unlocked = false;
         progression.refundPoints(charId, Math.max(1, Math.trunc(Number(node.cost) || 1)));
@@ -362,7 +414,7 @@ export const skillTree = {
         const tree = char?.skillTree;
         if (!char || !tree) return false;
         let total = 0;
-        for (const node of tree.nodes) {
+        for (const node of [...tree.nodes].sort((a,b) => b.tier - a.tier)) {
             if (!node.unlocked) continue;
             this._unsyncReward(char, node);
             node.unlocked = false;
@@ -379,6 +431,7 @@ export const skillTree = {
         const char = stateManager.getCharacter(charId);
         const tree = char?.skillTree;
         if (!tree || !tree.generated_tiers || !tree.nodes?.length) return false;
-        return tree.nodes.some(n => n.unlocked && Math.trunc(Number(n.tier) || 0) >= tree.generated_tiers);
+        const frontier = tree.nodes.reduce((max,n) => Math.max(max, Number(n.tier) || 0), 0);
+        return tree.nodes.some(n => n.unlocked && Number(n.tier) === frontier);
     },
 };

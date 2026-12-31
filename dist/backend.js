@@ -5,6 +5,8 @@ var GROUPS = [
     ["default", "Game Manager default", "", "All features inherit this unless you choose a different connection.", "connection_profile"],
     ["router", "Pre-pass router", "default", "Reads actions, suggests skills and rewrites, and chooses rolls and transactions.", "premaster_profile"],
     ["tracker", "Post-pass tracker", "default", "Updates sheets, resources, warnings, roster, bonds, progression and time."],
+    ["useSkill", "Use a skill", "default", "Resolves a skill in Actions without sending a chat message."],
+    ["useItem", "Use an item", "default", "Resolves an item in Actions without sending a chat message."],
     ["manual", "Rerun tracker", "tracker", "Rechecks the last reply from the panel."],
     ["dice", "Dice rolls", "router", "Proposes outcomes for a skill or chance check.", "dice_profile"],
     ["transactions", "Transactions", "router", "Decides costs and gains, including the accountant fallback.", null, "transaction"]
@@ -52,6 +54,7 @@ var GROUPS = [
     ["enemy", "Create enemy", "wizard", "Builds an enemy from the character creator.", "enemy_creation_profile"],
     ["enemyRefine", "Refine enemy", "enemy", "Revises an enemy’s proposed sheet."],
     ["spawnEnemy", "Review a new enemy", "enemy", "Prepares a proposed enemy for review."],
+    ["randomEnemy", "Random enemy", "enemy", "Builds a new opponent on demand or for a random encounter."],
     ["autoEnemy", "Dynamic enemy creation", "enemy", "Builds an enemy immediately without review."],
     ["skills", "Generate skill tree", "wizard", "Creates or extends a six-tier segment."],
     ["skillsRefine", "Refine skill tree", "skills", "Revises the latest segment."]
@@ -150,6 +153,38 @@ function mergeReplies(feature, calls, replies) {
   const extra = calls.slice(1).flatMap((call, i) => String(replies[i + 1] || "").match(regex(call.include)) || []);
   if (feature === "router" && extra.length) base = base.replace(/<nothing\b[^>]*>/gi, "");
   return [base, ...extra].join("\n").trim() || "<nothing/>";
+}
+
+// host/prompt.js
+function insertContext(messages, turn, generationType) {
+  const bonds = new Map(turn.bonds || []);
+  const out = [], breakdown = [];
+  const has = (text) => messages.some((m) => {
+    const parts = Array.isArray(m.content) ? m.content : [m.content];
+    return parts.some((p) => String(p?.text ?? p ?? "").includes(text.trim()));
+  });
+  const missing = (text) => turn.autoInject && text?.trim() && !has(text);
+  const low = missing(turn.low);
+  const high = missing(turn.high);
+  let first = messages.findIndex((m) => m.sourceMessageId || m.role === "user");
+  if (first < 0) first = messages.length;
+  let last = messages.length;
+  if (["user", "assistant"].includes(messages.at(-1)?.role)) last--;
+  first = Math.min(first, last);
+  const add = (name, content) => {
+    breakdown.push({ messageIndex: out.length, name });
+    out.push({ role: "system", content });
+  };
+  for (let i = 0; i <= messages.length; i++) {
+    if (low && i === first) add("Game Manager · Context", turn.low);
+    if (high && i === last) add("Game Manager · Turn", turn.high);
+    if (i === messages.length) break;
+    const msg = messages[i];
+    out.push(msg);
+    const line = bonds.get(msg.sourceMessageId);
+    if (line && !(generationType === "continue" && msg.sourceMessageId === turn.lastId)) add("Bonds", line);
+  }
+  return breakdown.length ? { messages: out, breakdown } : messages;
 }
 
 // host/turns.js
@@ -296,10 +331,16 @@ async function owned(chatId, userId) {
   if (!chat || chat.id !== chatId) throw new Error("Chat unavailable");
   return chat;
 }
+async function readPersona(chat, userId, personaId) {
+  const id = personaId || chat.metadata?.active_persona_id;
+  const selected = safeId(id) ? await api.personas.get(id, userId) : null;
+  const p = selected || await api.personas.getActive(userId);
+  return p && { name: p.name, description: p.description, image_id: p.image_id };
+}
 async function scene(chat, userId, personaId) {
   const [messages, persona, card] = await Promise.all([
     api.chat.getMessages(chat.id),
-    personaId ? api.personas.get(personaId, userId) : api.personas.getActive(userId),
+    readPersona(chat, userId, personaId),
     chat.character_id ? api.characters.get(chat.character_id, userId) : null
   ]);
   return {
@@ -314,7 +355,7 @@ async function scene(chat, userId, personaId) {
     })),
     note: chat.metadata?.authors_note?.content || chat.metadata?.note_prompt || "",
     card: card && { id: card.id, name: card.name, description: card.description, scenario: card.scenario, image_id: card.image_id },
-    persona: persona && { name: persona.name, description: persona.description, image_id: persona.image_id }
+    persona
   };
 }
 async function activated(chatId, userId) {
@@ -395,7 +436,7 @@ async function request(req, userId, session) {
   switch (req.method) {
     case "load": {
       const [info, settings, game, cards, people] = await Promise.all([
-        scene(chat, userId),
+        scene(chat, userId, chat.metadata?.active_persona_id || req.personaId),
         read("settings.json", userId),
         read(pathFor(chat.id), userId),
         api.characters.list({ limit: 250, userId }),
@@ -406,6 +447,8 @@ async function request(req, userId, session) {
     }
     case "scene":
       return scene(chat, userId, req.personaId);
+    case "persona":
+      return readPersona(chat, userId, req.personaId);
     case "save":
       return save(pathFor(chat.id), userId, req.version, req.data);
     case "settings":
@@ -536,23 +579,13 @@ api.registerInterceptor(async (messages, ctx) => {
   const turn = turns.get(key);
   if (!turn) return messages;
   turns.delete(key);
-  if (!turn.bonds?.length) return messages;
-  const bonds = new Map(turn.bonds);
-  const out = [], breakdown = [];
-  for (const msg of messages) {
-    out.push(msg);
-    const line = bonds.get(msg.sourceMessageId);
-    if (!line || ctx.generationType === "continue" && msg.sourceMessageId === turn.lastId) continue;
-    breakdown.push({ messageIndex: out.length, name: "Bonds" });
-    out.push({ role: "system", content: line });
-  }
-  return { messages: out, breakdown };
+  return insertContext(messages, turn, ctx.generationType);
 }, 50);
 api.on("FRONTEND_SESSION_CLOSED", ({ frontendSessionId }) => {
   for (const item of pending.values()) if (item.session === frontendSessionId) item.finish(null);
 });
 api.on("GENERATION_ENDED", (event, userId) => {
   if (!userId || !event.frontendSessionId || !supported.has(event.generationType) || !event.messageId || event.error) return;
-  const { generationId, chatId, messageId } = event;
-  send({ type: "post", generationId, chatId, messageId }, userId, event.frontendSessionId);
+  const { generationId, chatId, messageId, generationType } = event;
+  send({ type: "post", generationId, chatId, messageId, generationType }, userId, event.frontendSessionId);
 });

@@ -6,6 +6,7 @@
 // a glance. The tab itself shows a compact launcher; the tree lives in the
 // popup. Frontier reaches show the "want anything in specific?" popup.
 
+import { automation, configureAutomation } from "../core/features.js";
 import { gmNotify } from "../core/debug.js";
 import { stateManager } from "../core/stateManager.js";
 import { progression } from "../core/progression.js";
@@ -67,7 +68,6 @@ export const skillTreeView = {
         // Header: title + unspent points chip.
         const header = $("<div>").addClass("gm_section_header").append(
             $("<b>").text("Skill Tree"),
-            $("<span>").addClass("gm_section_hint").text("Unlock nodes with skill points — rewards join the sheet."),
         );
         header.append($("<span>")
             .addClass("gm_tree_points" + (track.skill_points > 0 ? " gm_tree_points_ready" : ""))
@@ -124,7 +124,11 @@ export const skillTreeView = {
 
         // Edit mode toolbar (Refine / Reset / Regenerate) sits under the title.
         const tools = $("<div>").addClass("gm_tree_tools gm_stree_tools");
-        const header = $("<div>").addClass("gm_stree_header").append(headRow, tools);
+        const auto = $('<input type="checkbox" id="gm_tree_auto" />').prop("checked",automation().autoExtend)
+            .on("change", () => configureAutomation({autoExtend:auto.prop("checked")}));
+        const grow = $("<label>").addClass("gm_tree_auto").attr("title","Automatically generate six new tiers when a character unlocks a final-tier node. Uses the skill tree model.")
+            .append(auto," Auto-extend at the final tier");
+        const header = $("<div>").addClass("gm_stree_header").append(headRow, grow, tools);
 
         // Canvas: the tree itself (SVG links + node orbs), scroll/pan area.
         const canvasWrap = $("<div>").addClass("gm_stree_canvas_wrap");
@@ -147,10 +151,23 @@ export const skillTreeView = {
 
         this._popup = { overlay, canvasWrap, detail, hint, bottom, extend, tools, points, charId: char.id, edit, selectedId: null };
         this._refresh();
+        let width = canvasWrap[0].clientWidth;
+        this._popup.resize = new ResizeObserver(() => {
+            if (this._popup?.canvasWrap !== canvasWrap || width === canvasWrap[0].clientWidth) return;
+            width = canvasWrap[0].clientWidth;
+            const current = stateManager.getCharacter(char.id);
+            if (!current?.skillTree?.nodes.length) return;
+            const y = canvasWrap.scrollTop();
+            canvasWrap.empty();
+            this._renderTree(this._popup,current,current.skillTree);
+            canvasWrap.scrollTop(y);
+        });
+        this._popup.resize.observe(canvasWrap[0]);
     },
 
     close() {
         if (!this._popup) return;
+        this._popup.resize?.disconnect();
         fadeOutRemove(this._popup.overlay);
         this._popup = null;
     },
@@ -200,14 +217,7 @@ export const skillTreeView = {
                 .append($("<i>").addClass("fa-solid fa-arrows-rotate"), $("<span>").text(" Regenerate"));
             regen.on("click", () => {
                 if (!window.confirm("Wipe the whole tree and rebuild it? Unlocked nodes are refunded and their sheet entries removed.")) return;
-                skillTree.resetTree(char.id);
-                tree.nodes = [];
-                tree.generated_tiers = 0;
-                p.selectedId = null;
-                _refineHistory.delete(char.id);
-                _frontierPrompted.delete(char.id);
-                stateManager.emitChange("skill_tree_regenerate");
-                this._openWishPopup(char, "first");
+                this._openWishPopup(char, "replace");
             });
             p.tools.append(regen);
         }
@@ -222,7 +232,6 @@ export const skillTreeView = {
             empty.append(
                 $("<i>").addClass("fa-solid fa-sitemap"),
                 $("<b>").text("No skill tree yet."),
-                $("<div>").addClass("gm_modal_hint").text("Describe what you want from this tree (or leave it to fate) and generate it for this character."),
                 gen,
             );
             p.canvasWrap.append(empty);
@@ -239,10 +248,25 @@ export const skillTreeView = {
 
         // Frontier reached: offer the next 6 tiers (once per character until
         // a segment is generated).
-        if (skillTree.shouldExtend(char.id) && !_frontierPrompted.has(char.id)) {
+        if (!skillTree.busy(char.id) && skillTree.shouldExtend(char.id) && !_frontierPrompted.has(char.id)) {
             _frontierPrompted.add(char.id);
-            this._openWishPopup(char, "frontier");
+            if (automation().autoExtend) this._autoExtend(char, p);
+            else this._openWishPopup(char, "frontier");
         }
+    },
+
+    async _autoExtend(char, popup) {
+        popup.hint.text("Growing the next six tiers…");
+        popup.bottom.show();
+        popup.extend.hide();
+        const nodes = await skillTree.generateSegment(char.id);
+        if (nodes) {
+            _frontierPrompted.delete(char.id);
+            _refineHistory.delete(char.id);
+        }
+        if (this._popup !== popup) return;
+        popup.hint.text(nodes ? "Six new tiers added." : "Could not extend this tree. Use Extend Tree to retry.");
+        this._refresh();
     },
 
     // ---------- tree graph ----------
@@ -255,7 +279,7 @@ export const skillTreeView = {
         const cost = Math.max(1, Math.trunc(Number(node.cost) || 1));
         const missingReq = (node.requires || []).some(id => {
             const req = tree.nodes.find(n => n.id === id);
-            return req && !req.unlocked;
+            return !req?.unlocked;
         });
         return missingReq || track.skill_points < cost ? "locked" : "available";
     },
@@ -297,17 +321,21 @@ export const skillTreeView = {
             return 20 + Math.min(cost, 6) * 3 + (Math.trunc(Number(n.tier)) === 1 ? 4 : 0);
         };
         const maxCount = Math.max(...rows.map(r => r.length), 1);
-        const areaW = maxCount * NODE_W;
-        // Symmetric gutters keep the node area centered over the labels.
-        const canvasW = GUTTER + areaW + GUTTER;
+        // Keep three branches visible on a phone. Wider trees can still pan.
+        const available = p.canvasWrap[0].clientWidth || window.innerWidth;
+        const gutter = available < 520 ? 46 : GUTTER;
+        const right = available < 520 ? 8 : gutter;
+        const slot = Math.max(90,Math.min(NODE_W,Math.floor((available-gutter-right)/maxCount)));
+        const areaW = maxCount * slot;
+        const canvasW = gutter + areaW + right;
         const canvasH = 48 + (rows.length - 1) * ROW_H + 84 + FADE_H;
         const pos = new Map(); // node id -> { cx, cy, r }
         const rowCy = ti => 48 + ti * ROW_H;
         rows.forEach((row, ti) => {
             const cy = rowCy(ti);
             row.forEach((n, i) => {
-                const cx = GUTTER + areaW * (i + 0.5) / row.length;
-                pos.set(n.id, { cx, cy, r: radiusOf(n) });
+                const cx = gutter + areaW * (i + 0.5) / row.length;
+                pos.set(n.id, { cx, cy, slot, r: radiusOf(n) });
             });
         });
 
@@ -387,7 +415,7 @@ export const skillTreeView = {
             { fx: 0.55, r: 7, o: 0.12, dy: 152 },
         ];
         ghosts.forEach((g, i) => {
-            const gx = GUTTER + areaW * g.fx;
+            const gx = gutter + areaW * g.fx;
             const gy = lastCy + g.dy;
             // Each ghost hangs off the frontier node closest to its column,
             // inheriting its hue — a dashed preview of the next tier.
@@ -444,7 +472,7 @@ export const skillTreeView = {
         // Wrapper centered on the orb (badges + name label live around it).
         const wrap = $("<div>")
             .addClass(`gm_stree_node gm_stree_${state}`)
-            .css({ left: xy.cx - NODE_W / 2, top: xy.cy - 58 })
+            .css({ width: xy.slot, left: xy.cx - xy.slot / 2, top: xy.cy - 58 })
             .attr("title", `${node.name} — ${node.unlocked ? "unlocked" : `cost: ${cost} SP`}`)
             .toggleClass("gm_stree_selected", p.selectedId === node.id)
             .toggleClass("gm_stree_just", !!(p.fx && p.fx.id === node.id && Date.now() - p.fx.t < 2000));
@@ -452,7 +480,7 @@ export const skillTreeView = {
 
         // The ball itself: icon centered, rim + glow in the branch hue.
         wrap.append($("<div>").addClass("gm_stree_orb")
-            .css({ width: d, height: d, left: NODE_W / 2 - xy.r, top: 58 - xy.r })
+            .css({ width: d, height: d, left: xy.slot / 2 - xy.r, top: 58 - xy.r })
             .append($("<i>").addClass(TYPE_ICONS[node.type] || TYPE_ICONS.passive)));
 
         // Cost pill on the bottom rim; lock badge on locked nodes.
@@ -460,7 +488,7 @@ export const skillTreeView = {
             .css({ top: 58 + xy.r - 7 }).text(cost));
         if (state === "locked") {
             wrap.append($("<span>").addClass("gm_stree_node_lock")
-                .css({ top: 58 - xy.r - 5, left: NODE_W / 2 - xy.r - 5 })
+                .css({ top: 58 - xy.r - 5, left: xy.slot / 2 - xy.r - 5 })
                 .append($("<i>").addClass("fa-solid fa-lock")));
         }
 
@@ -484,12 +512,8 @@ export const skillTreeView = {
         const box = p.detail.empty();
         const node = tree.nodes.find(n => n.id === p.selectedId);
 
-        if (!node) {
-            box.append($("<div>").addClass("gm_stree_detail_empty")
-                .text("Select a node to inspect it — unlock it here when you can afford it."));
-            this._detailSwap(box);
-            return;
-        }
+        box.toggle(!!node);
+        if (!node) return;
 
         const cost = Math.max(1, Math.trunc(Number(node.cost) || 1));
         const state = this._nodeState(char, tree, node);
@@ -524,6 +548,8 @@ export const skillTreeView = {
                 refund.on("click", () => {
                     if (skillTree.refund(char.id, node.id)) {
                         gmNotify(`"${node.name}" refunded (+${cost} skill point(s)).`, "success");
+                    } else {
+                        gmNotify("Refund dependent nodes first.", "warning");
                     }
                 });
                 action.append(refund);
@@ -619,12 +645,8 @@ export const skillTreeView = {
         const title = mode === "frontier"
             ? "Extend skill tree (next 6 tiers)"
             : "Generate skill tree";
-        const hint = mode === "frontier"
-            ? "You reached the frontier of the current tree. Describe what you want next (or leave empty) and generate 6 more tiers."
-            : "Describe what you want from this skill tree (or leave empty) and it will be generated for this character.";
-
         const textarea = $("<textarea>").addClass("gm_modal_textarea")
-            .attr("placeholder", "e.g. fire magic focused, with some survivability passives...");
+            .attr("placeholder", "Build preferences (optional)");
         const generate = $("<div>").addClass("menu_button gm_modal_save")
             .append($("<i>").addClass("fa-solid fa-sitemap"), $("<span>").text(" Generate"));
         const cancel = $("<div>").addClass("menu_button").text("Cancel");
@@ -632,20 +654,26 @@ export const skillTreeView = {
         const close = () => fadeOutRemove(overlay);
         cancel.on("click", close);
         generate.on("click", async () => {
+            if (skillTree.busy(char.id)) return;
+            cancel.hide();
             generate.addClass("disabled gm_busy").find("span").text(" Generating...");
-            const nodes = await skillTree.generateSegment(char.id, String(textarea.val() || ""));
+            const nodes = await skillTree.generateSegment(char.id, String(textarea.val() || ""), null, mode === "replace");
+            cancel.show();
             if (!nodes) {
                 gmNotify("Skill tree generation failed — check Models by feature in settings.", "error");
                 generate.removeClass("disabled").find("span").text(" Generate");
                 return;
             }
+            _refineHistory.delete(char.id);
+            _frontierPrompted.delete(char.id);
+            if (this._popup) this._popup.selectedId = null;
+            this._refresh();
             gmNotify(`Generated ${nodes.length} skill tree node(s).`, "success");
             close();
         });
 
         dialog.append(
             $("<b>").text(title),
-            $("<div>").addClass("gm_modal_hint").text(hint),
             textarea,
             $("<div>").addClass("gm_modal_actions").append(cancel, generate),
         );
@@ -673,21 +701,13 @@ export const skillTreeView = {
         const close = () => fadeOutRemove(overlay);
         cancel.on("click", close);
         go.on("click", async () => {
+            if (skillTree.busy(char.id)) return;
+            cancel.hide();
             go.addClass("disabled gm_busy").find("span").text(" Refining...");
-            // Snapshot the segment, strip it, then regenerate it with the
-            // feedback — the snapshot is fed back so the LLM refines the
-            // existing nodes instead of inventing a fresh segment. On
-            // failure the stripped segment is restored untouched.
-            const previousSegment = lastSegment.map(n => ({ id: n.id, tier: n.tier, cost: n.cost, requires: (n.requires || []).slice(), type: n.type, target: n.target, name: n.name, description: n.description }));
-            const keptNodes = tree.nodes.filter(n => !lastSegment.includes(n));
+            const previousSegment = structuredClone(lastSegment);
             const previousTiers = tree.generated_tiers;
-            tree.nodes = keptNodes;
-            tree.generated_tiers -= skillTree.SEGMENT_TIERS;
             const nodes = await skillTree.generateSegment(char.id, String(textarea.val() || ""), previousSegment);
             if (!nodes) {
-                tree.nodes = tree.nodes.concat(lastSegment);
-                tree.generated_tiers = previousTiers;
-                stateManager.emitChange("skill_tree_refine_failed");
                 gmNotify("Refinement failed — keeping the current tree.", "error");
                 close();
                 return;
@@ -706,7 +726,6 @@ export const skillTreeView = {
 
         dialog.append(
             $("<b>").text("Refine skill tree"),
-            $("<div>").addClass("gm_modal_hint").text("The latest 6 tiers are refined with your feedback: existing nodes are kept and adjusted, not rebuilt. Earlier tiers stay untouched."),
             textarea,
             $("<div>").addClass("gm_modal_actions").append(cancel, go),
         );
@@ -728,6 +747,7 @@ export const skillTreeView = {
             gmNotify("Refund the unlocked nodes of the latest tiers before reverting.", "warning");
             return;
         }
+        if (history.at(-1).generated_tiers !== tree.generated_tiers) return;
         const snapshot = history.pop();
         tree.nodes = tree.nodes.filter(n => !lastSegment.includes(n))
             .concat(snapshot.segment.map(n => structuredClone(n)));

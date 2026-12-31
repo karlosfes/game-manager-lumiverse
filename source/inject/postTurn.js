@@ -37,10 +37,10 @@ export async function manualRun() {
 
 // Only the selected document receives a completed generation. Ignore a
 // greeting, a short acknowledgement or a quick battle already accounted for.
-export async function handlePostTurn(id) {
+export async function handlePostTurn(id, generationType = "normal") {
     const { chat } = getContext();
     const msg = chat[id];
     if (!updatesEnabled() || chat.length < 2 || !msg || msg.is_user || msg.is_system) return;
     if (msg.gm_quick && Number(msg.swipe_id ?? 0) === Number(msg.gm_quick.swipe ?? 0)) return;
-    if (String(msg.mes ?? "").trim().length >= MIN_REPLY_CHARS) await runAgentPass("post_pass", id);
+    if (String(msg.mes ?? "").trim().length >= MIN_REPLY_CHARS) await runAgentPass("post_pass", id, generationType);
 }

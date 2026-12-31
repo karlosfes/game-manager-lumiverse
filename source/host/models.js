@@ -6,6 +6,8 @@ export const GROUPS = [
         ["default", "Game Manager default", "", "All features inherit this unless you choose a different connection.", "connection_profile"],
         ["router", "Pre-pass router", "default", "Reads actions, suggests skills and rewrites, and chooses rolls and transactions.", "premaster_profile"],
         ["tracker", "Post-pass tracker", "default", "Updates sheets, resources, warnings, roster, bonds, progression and time."],
+        ["useSkill", "Use a skill", "default", "Resolves a skill in Actions without sending a chat message."],
+        ["useItem", "Use an item", "default", "Resolves an item in Actions without sending a chat message."],
         ["manual", "Rerun tracker", "tracker", "Rechecks the last reply from the panel."],
         ["dice", "Dice rolls", "router", "Proposes outcomes for a skill or chance check.", "dice_profile"],
         ["transactions", "Transactions", "router", "Decides costs and gains, including the accountant fallback.", null, "transaction"]
@@ -53,6 +55,7 @@ export const GROUPS = [
         ["enemy", "Create enemy", "wizard", "Builds an enemy from the character creator.", "enemy_creation_profile"],
         ["enemyRefine", "Refine enemy", "enemy", "Revises an enemy’s proposed sheet."],
         ["spawnEnemy", "Review a new enemy", "enemy", "Prepares a proposed enemy for review."],
+        ["randomEnemy", "Random enemy", "enemy", "Builds a new opponent on demand or for a random encounter."],
         ["autoEnemy", "Dynamic enemy creation", "enemy", "Builds an enemy immediately without review."],
         ["skills", "Generate skill tree", "wizard", "Creates or extends a six-tier segment."],
         ["skillsRefine", "Refine skill tree", "skills", "Revises the latest segment."]

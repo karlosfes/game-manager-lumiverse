@@ -1,6 +1,7 @@
 // Spindle runs this file in Bun. Chat state lives outside chat transcripts.
 // Every request for a transcript first checks the authenticated chat owner.
 import { summaries, legacyChoices, validateChoices, planGeneration, mergeReplies, restrictPrompt } from "./host/models.js";
+import { insertContext } from "./host/prompt.js";
 import { forTurn } from "./host/turns.js";
 import { partyActivation } from "./inject/wiOrdering.js";
 
@@ -46,10 +47,19 @@ async function owned(chatId, userId) {
     return chat;
 }
 
+// Before generation, a chat can already have a persona distinct from the
+// user's global selection. Keep lookups scoped to the requesting user.
+async function readPersona(chat, userId, personaId) {
+    const id = personaId || chat.metadata?.active_persona_id;
+    const selected = safeId(id) ? await api.personas.get(id, userId) : null;
+    const p = selected || await api.personas.getActive(userId);
+    return p && { name: p.name, description: p.description, image_id: p.image_id };
+}
+
 async function scene(chat, userId, personaId) {
     const [messages, persona, card] = await Promise.all([
         api.chat.getMessages(chat.id),
-        personaId ? api.personas.get(personaId, userId) : api.personas.getActive(userId),
+        readPersona(chat, userId, personaId),
         chat.character_id ? api.characters.get(chat.character_id, userId) : null
     ]);
     // The engine indexes from zero. Retain IDs even for very old messages.
@@ -60,7 +70,7 @@ async function scene(chat, userId, personaId) {
         })),
         note: chat.metadata?.authors_note?.content || chat.metadata?.note_prompt || "",
         card: card && { id: card.id, name: card.name, description: card.description, scenario: card.scenario, image_id: card.image_id },
-        persona: persona && { name: persona.name, description: persona.description, image_id: persona.image_id }
+        persona
     };
 }
 
@@ -146,13 +156,14 @@ async function request(req, userId, session) {
     switch (req.method) {
         case "load": {
             const [info, settings, game, cards, people] = await Promise.all([
-                scene(chat, userId), read("settings.json", userId), read(pathFor(chat.id), userId),
+                scene(chat, userId, chat.metadata?.active_persona_id || req.personaId), read("settings.json", userId), read(pathFor(chat.id), userId),
                 api.characters.list({ limit: 250, userId }), api.personas.list({ limit: 250, userId })
             ]);
             const images = list => list.data.filter(c => c.image_id).map(({ name, image_id }) => ({ name, image_id }));
             return { info, settings, game, portraits: images(cards), personas: images(people) };
         }
         case "scene": return scene(chat, userId, req.personaId);
+        case "persona": return readPersona(chat, userId, req.personaId);
         case "save": return save(pathFor(chat.id), userId, req.version, req.data);
         case "settings": return save("settings.json", userId, req.version, req.data);
         case "generate": return generate(req, userId, session);
@@ -281,17 +292,7 @@ api.registerInterceptor(async (messages, ctx) => {
     const turn = turns.get(key);
     if (!turn) return messages;
     turns.delete(key);
-    if (!turn.bonds?.length) return messages;
-    const bonds = new Map(turn.bonds);
-    const out = [], breakdown = [];
-    for (const msg of messages) {
-        out.push(msg);
-        const line = bonds.get(msg.sourceMessageId);
-        if (!line || (ctx.generationType === "continue" && msg.sourceMessageId === turn.lastId)) continue;
-        breakdown.push({ messageIndex: out.length, name: "Bonds" });
-        out.push({ role: "system", content: line });
-    }
-    return { messages: out, breakdown };
+    return insertContext(messages, turn, ctx.generationType);
 }, 50);
 
 api.on("FRONTEND_SESSION_CLOSED", ({ frontendSessionId }) => {
@@ -299,6 +300,6 @@ api.on("FRONTEND_SESSION_CLOSED", ({ frontendSessionId }) => {
 });
 api.on("GENERATION_ENDED", (event, userId) => {
     if (!userId || !event.frontendSessionId || !supported.has(event.generationType) || !event.messageId || event.error) return;
-    const { generationId, chatId, messageId } = event;
-    send({ type: "post", generationId, chatId, messageId }, userId, event.frontendSessionId);
+    const { generationId, chatId, messageId, generationType } = event;
+    send({ type: "post", generationId, chatId, messageId, generationType }, userId, event.frontendSessionId);
 });

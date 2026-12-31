@@ -10,6 +10,7 @@ import { CONTEST_PRESETS } from "../core/contest/registry.js";
 // listeners all iterate this table, so a new toggle is one line here.
 const CHECKBOXES = {
     enabled: "gm_setting_enabled",
+    auto_inject: "gm_setting_auto_inject",
     auto_update: "gm_setting_auto_update",
     debug_mode: "gm_setting_debug_mode",
     open_panel_on_start: "gm_setting_open_panel",
@@ -68,13 +69,14 @@ const CHECKBOXES = {
 };
 
 export const defaultSettings = {
+    auto_inject: true,
     enabled: true, // Match Game Manager 1.75 on first use. Saved preferences win.
     auto_update: true, // Track completed exchanges automatically.
     debug_mode: false,
     open_panel_on_start: true,
     feature_bubble_button: false, // Mobile-friendly floating bubble that toggles the panel (fades into a ghost when unused).
     bubble_pos: { x: null, y: null }, // Saved bubble position (null = default bottom-right corner).
-    feature_hotbar: true, // Action hotbar above the input bar: Skills/Items pills with per-character drawers and one-click action insertion.
+    feature_hotbar: true, // Action hotbar above the input bar: Skills/Items pills with per-character drawers and direct game actions.
     ui_quick_button: true, // Input-bar quick battle button (inject/quickBattle.js).
     ui_router_button: true, // Input-bar router heat button (inject/routerHeat.js; also needs router_heat).
 

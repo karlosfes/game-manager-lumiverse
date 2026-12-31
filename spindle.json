@@ -1,7 +1,7 @@
 {
   "name": "Game Manager",
   "identifier": "game_manager",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "author": "closuretxt (original), Lumiverse port contributors",
   "github": "https://github.com/karlosfes/game-manager-lumiverse",
   "homepage": "https://github.com/karlosfes/game-manager-lumiverse",

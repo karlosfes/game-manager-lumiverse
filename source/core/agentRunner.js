@@ -19,6 +19,7 @@ import { beginMessageLog, commitMessageLog, logNotification } from "../ui/messag
 import { statusBubble } from "../ui/statusBubble.js";
 import { routerCold, routerHeatOn, applyRouterTag } from "../inject/routerHeat.js";
 import { progression } from "./progression.js";
+import { checkEncounter } from "./encounters.js";
 import { characterSpawner } from "./characterSpawner.js";
 import { parseToolBlocks, applyToolBlocks, escAttr } from "./toolParser.js";
 import { sheetXml, sharedXml, customXml, xmlEl } from "./sheetXml.js";
@@ -458,7 +459,7 @@ function buildUserPrompt(exchange, history = [], present = [], contest = "") {
 
 // Runs one agentic analysis pass for the message `mesId`. Returns the number
 // of applied changes.
-export async function runAgentPass(reason = "manual", mesId = null) {
+export async function runAgentPass(reason = "manual", mesId = null, generationType = "manual") {
     const s = gmSettings();
     if (!s.enabled || !s.auto_update) return 0;
     if (_running) {
@@ -522,6 +523,7 @@ export async function runAgentPass(reason = "manual", mesId = null) {
         } else {
             logDebug(`agent pass (${reason}): no changes reported`);
         }
+        await checkEncounter(snapId, generationType, reply);
         // Router heat: chat configuration, not state — outside the snapshot.
         const heat = applyRouterTag(reply);
         if (heat) {

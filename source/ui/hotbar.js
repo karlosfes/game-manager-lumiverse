@@ -1,12 +1,7 @@
 import { composerAnchor, changeDraft } from "../host/composer.js";
 // Action hotbar — Skills/Items pills floating above the chat input bar.
-// Clicking a pill opens a drawer panel with one always-open group per party
-// character (the MC first). Each entry expands to show its details; the +
-// button drops its name into the input bar ("Use X to " when empty — for
-// non-MC characters "{Name} uses X to " instead). Enabled from the settings
-// ("Action Hotbar", under Enabled). While a contest runs, a Fight pill lists
-// the shape's basic actions as quick actions (core/contest/quick.js).
-
+// Skills and items open Game Manager's own action panel. The Fight
+// shortcut still prepares an ordinary narrated contest move.
 import { extension_settings } from "../host/context.js";
 import { extensionName } from "../core/constants.js";
 import { stateManager } from "../core/stateManager.js";
@@ -52,7 +47,8 @@ class Hotbar {
         return !!s.enabled && !!s.feature_hotbar;
     }
 
-    init() {
+    init(openAction) {
+        this.openAction = openAction;
         this.root = $("<div>").attr("id", "gm_hotbar").appendTo("#gm_host");
         this.panel = $("<div>").attr("id", "gm_hotbar_panel").appendTo("#gm_host");
 
@@ -207,7 +203,7 @@ class Hotbar {
                 inner.append($("<div>").addClass("gm_hotbar_empty")
                     .text(this.activeTab === "skills" ? "No skills tracked." : "No items tracked."));
             } else {
-                for (const entry of entries) inner.append(this._buildRow(char, entry, idx === 0));
+                for (const entry of entries) inner.append(this._buildRow(char, entry));
             }
             this.panel.append(group.append(body.append(inner)));
         });
@@ -284,9 +280,9 @@ class Hotbar {
         this.refresh();
     }
 
-    // One entry row: chevron + name + info chip + insert button. The whole
-    // row toggles the details — only the plus button bypasses it.
-    _buildRow(char, entry, isMc) {
+    // One entry row: chevron + name + info chip + Use button. The whole
+    // row toggles the details — only the Use button bypasses it.
+    _buildRow(char, entry) {
         const item = $("<div>").addClass("gm_hotbar_item");
         const name = String(entry?.name || "").trim() || "Unnamed";
         const onCooldown = this.activeTab === "skills" && (Number(entry.cooldown_left) || 0) > 0;
@@ -312,12 +308,13 @@ class Hotbar {
         }
         if (chip.children().length) row.append(chip);
 
-        // Plus: drop the entry name into the input bar (does NOT toggle details).
-        row.append($("<i>").addClass("fa-solid fa-plus gm_hotbar_add")
-            .attr("title", "Add to your action")
+        // Open the game panel without writing to the composer.
+        row.append($('<button type="button">').addClass("gm_hotbar_add").text("Use")
+            .attr("title", "Open in Game Manager actions")
             .on("click", (e) => {
                 e.stopPropagation();
-                this._insert(char, name, isMc);
+                this.close();
+                this.openAction(char,entry,this.activeTab === "skills" ? "skill" : "item");
             }));
 
         //
@@ -354,13 +351,6 @@ class Hotbar {
         return bits.join("");
     }
 
-    // Drops the entry name into the input bar (see module header for phrasing).
-    _insert(char, name, isMc) {
-        if (!name) return;
-        changeDraft(cur => cur.trim()
-            ? cur + (/\s$/.test(cur) ? "" : " ") + name
-            : isMc ? `Use ${name} to ` : `${char.name || "Ally"} uses ${name} to `);
-    }
 }
 
 export const hotbar = new Hotbar();

@@ -10,7 +10,7 @@ const profiles = summaries([
 
 test("all picker keys are unique, reach the active connection, and allow pinning", () => {
     assert.equal(MODELS.size, GROUPS.flatMap(g => g[2]).length);
-    assert.equal(MODELS.size, 57);
+    assert.equal(MODELS.size, 60);
     assert.equal(profiles.length,3);
     assert.deepEqual(Object.keys(profiles[0]).sort(),["id","is_default","model","name","provider"]);
     const tags = new Set();

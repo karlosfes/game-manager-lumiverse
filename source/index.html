@@ -25,6 +25,12 @@
         <div id="gm_warning_strip"></div>
         <div id="gm_tab_bar" class="gm_tab_bar"></div>
         <div id="gm_tab_content"></div>
+        <div id="gm_controls">
+            <label title="Automatically add missing Game Manager context to story prompts in all chats">
+                <input type="checkbox" id="gm_auto_inject" role="switch" /> Auto-inject
+            </label>
+            <button type="button" id="gm_panel_models"><i class="fa-solid fa-sliders"></i> Models</button>
+        </div>
     </div>
 </div>
 
@@ -38,7 +44,7 @@
         <div class="inline-drawer-content">
             <div class="gm_settings_warning">
                 <i class="fa-solid fa-triangle-exclamation"></i>
-                <span>Add <code>{{gamemaster-low-priority}}</code> and <code>{{gamemaster-high-priority}}</code> to your preset. Enabling automatic tracking makes extra requests to your selected model and may incur charges.</span>
+                <span>Automatic tracking makes extra model requests and may incur charges.</span>
             </div>
             <button id="gm_choose_models" type="button" class="menu_button" title="Assign a saved Lumiverse connection to each AI task">
                 <i class="fa-solid fa-sliders"></i> Models by feature
@@ -48,6 +54,10 @@
             <label class="checkbox_label" for="gm_setting_enabled" title="Master switch for every Gamemaster feature">
                 <input id="gm_setting_enabled" type="checkbox" />
                 <span>Enabled</span>
+            </label>
+            <label class="checkbox_label" for="gm_setting_auto_inject" title="Leave this off to control placement with preset macros only.">
+                <input id="gm_setting_auto_inject" type="checkbox" />
+                <span>Auto-inject missing prompt blocks</span>
             </label>
             <label class="checkbox_label" for="gm_setting_bubble_btn" title="Mobile-friendly floating bubble that opens/closes the panel. Tapping elsewhere fades it into a ghost.">
                 <input id="gm_setting_bubble_btn" type="checkbox" />
@@ -224,7 +234,7 @@
                             <input id="gm_setting_feat_injection" type="checkbox" />
                             <span>Injection</span>
                         </label>
-                        <label class="checkbox_label" for="gm_setting_cache_first" title="Cache-first: {{gamemaster-low-priority}} only carries persistent state (warnings, always-inject entries, brief) so the prompt prefix stays cached. Per-turn readouts and enemy state move into {{gamemaster-high-priority}} — place that macro too.">
+                        <label class="checkbox_label" for="gm_setting_cache_first" title="Cache-first: {{gamemaster-low-priority}} only carries persistent state (warnings, always-inject entries, brief) so the prompt prefix stays cached. Per-turn readouts and enemy state move into {{gamemaster-high-priority}}.">
                             <input id="gm_setting_cache_first" type="checkbox" />
                             <span>Cache-first injection</span>
                         </label>
@@ -273,7 +283,7 @@
                             <input id="gm_setting_debug_mode" type="checkbox" />
                             <span>Debug logging</span>
                         </label>
-                        <label class="checkbox_label" for="gm_setting_hotbar" title="Action hotbar above the chat input bar: Skills/Items pills open per-character drawers with entry details and one-click insertion into your action.">
+                        <label class="checkbox_label" for="gm_setting_hotbar" title="Action hotbar above the chat input bar: Skills/Items pills open per-character drawers with entry details and a shortcut to Game Manager actions.">
                             <input id="gm_setting_hotbar" type="checkbox" />
                             <span>Action Hotbar</span>
                         </label>

@@ -100,7 +100,7 @@ async function runCharLLM(systemPrompt, userContent, name, feature) {
         logDebug("characterGenerator: no <char> in reply");
         return null;
     }
-    char.name = name;
+    if (feature !== "randomEnemy") char.name = name;
     return char;
 }
 
@@ -187,7 +187,7 @@ function briefBlocks({ name, details, references, level = null, kind = "party", 
         "</existing>",
         "",
         "NEW CHARACTER BRIEF:",
-        `name: ${name}`,
+        name ? `name: ${name}` : "Choose an original name that fits the brief.",
         `details: ${String(details || "").trim() || "(none — infer from the recent chat and references)"}`,
     ];
     if (references.length) {
@@ -246,7 +246,8 @@ export async function generateCharacterProposal({ name, details, references = []
             ...(await deepContextBlocks(details)),
             ...chatBlocks(chatMessages),
         ];
-        const char = await runCharLLM(charPromptHeader(), blocks.join("\n"), name, feature);
+        const header = feature === "randomEnemy" ? charPromptHeader().replace("named exactly as requested", "with a new, distinctive name of your choice") : charPromptHeader();
+        const char = await runCharLLM(header, blocks.join("\n"), name, feature);
         if (char) {
             logDebug(`characterGenerator: proposal for "${name}" — ` +
                 CHARACTER_CONTAINERS.map(k => `${k}=${(char[k] || []).length}`).join(" "));

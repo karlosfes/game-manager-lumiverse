@@ -418,6 +418,10 @@ export const characterView = {
                 onEdit: (e, row) => startInlineEdit(char.id, type, e, row),
                 onDelete: e => stateManager.removeEntry(char.id, type, e.id),
             });
+            if ((type === "item" || type === "skill") && stateManager.getCharacters().includes(char)) {
+                row.find(".gm_entry_actions").prepend($('<button type="button" class="menu_button gm_sheet_use">Use</button>')
+                    .attr("title","Open in Actions").data("action",{actor:char,entry,kind:type}));
+            }
             let el = row;
             // Re-open an editor that was still unresolved before this render.
             if (edit && openEditors.has(entry.id)) {

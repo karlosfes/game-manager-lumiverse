@@ -214,3 +214,28 @@ test("party lore uses prompt-local ordering without changing saved books or stic
     assert.equal(local.probability,100);
     assert.equal(e.order_value,50);
 });
+
+test("chat setup and tracking use the selected persona even before the first message", async () => {
+    const f = fixture();
+    f.host.chats.get = async id => ({id, metadata:{active_persona_id:"chat-player"}});
+    f.host.characters = {list:async () => ({data:[]})};
+    f.host.personas = {
+        list:async () => ({data:[]}),
+        get:async (id,user) => {
+            assert.equal(user,"user");
+            return id === "deleted" ? null : {name:id,description:"an archer"};
+        },
+        getActive:async () => ({name:"global"})
+    };
+    const call = async (method,personaId) => {
+        await f.receive({id:"pick",chatId:"main",method,personaId},"user","tab");
+        const msg = f.sent.at(-1).msg;
+        assert.equal(msg.error,undefined);
+        return msg.value;
+    };
+    assert.equal((await call("load","global")).info.persona.name,"chat-player");
+    assert.equal((await call("scene")).persona.description,"an archer");
+    assert.equal((await call("scene","turn")).persona.name,"turn");
+    assert.equal((await call("persona","second")).name,"second");
+    assert.equal((await call("persona","deleted")).name,"global");
+});

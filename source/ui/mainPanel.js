@@ -35,6 +35,7 @@ import { characterCreator } from "./characterCreator.js";
 import { iconBtn } from "./characterView.js";
 import { popoverMenu } from "./popoverMenu.js";
 import { renderBondSection, openBondsDialog, bondsVisible } from "./bondsView.js";
+import { chooseAction, renderActions, renderEncounters } from "./actions.js";
 import { renderTimeTab } from "./timeTab.js";
 import { chronoHasData } from "../core/chrono.js";
 import { contestHud, endContest } from "../core/contest/contest.js";
@@ -44,7 +45,8 @@ import { CONTEST_PRESETS } from "../core/contest/registry.js";
 // `hasData` = the tab is hidden outside edit mode while it has nothing to show.
 const TABS = [
     { id: "party", label: "Party", icon: "fa-solid fa-users" },
-    { id: "enemies", label: "Enemies", icon: "fa-solid fa-skull", feature: "feature_enemies", hasData: d => (d.enemies || []).length > 0 },
+    { id: "actions", label: "Actions", icon: "fa-solid fa-bolt" },
+    { id: "enemies", label: "Enemies", icon: "fa-solid fa-skull", feature: "feature_enemies" },
     { id: "time", label: "Time", icon: "fa-solid fa-clock", feature: "feature_chrono", hasData: d => chronoHasData(d) },
     { id: "shared", label: "Resource Manager", icon: "fa-solid fa-coins", toggle: "tab_shared" },
     { id: "custom", label: "Custom", icon: "fa-solid fa-seedling", toggle: "tab_custom", hasData: d => (d.custom || []).length > 0 },
@@ -107,6 +109,11 @@ class MainPanel {
         this._initOpacitySetting();
         this.applyBackgroundOpacity();
 
+        $("#gm_tab_content").on("click", ".gm_sheet_use", e => {
+            const {actor,entry,kind} = $(e.currentTarget).data("action");
+            this.showAction(actor,entry,kind);
+        });
+        $("#gm_setting_enabled").on("change",()=>this.render());
         $("#gm_btn_close").on("click", () => this.close());
         $("#gm_btn_edit").on("click", () => this.toggleEditMode());
         $("#gm_btn_power").on("click", () => this.toggleEnabled());
@@ -203,6 +210,14 @@ class MainPanel {
         const inset = this._topInset();
         y = Math.min(Math.max(y, inset), Math.max(inset, window.innerHeight - 60));
         this.root.css({ left: x + "px", top: y + "px" });
+    }
+
+    showAction(actor,entry,kind) {
+        chooseAction(actor,entry,kind);
+        this.activeTab = "actions";
+        this.open();
+        $("#gm_tab_content").scrollTop(0);
+        this._scrollActiveTabIntoView($("#gm_tab_bar"));
     }
 
     open(persist = true) {
@@ -416,6 +431,9 @@ class MainPanel {
         this.root.find(".gm_window_backdrop").removeClass("gm_has_pic");
         const edit = this.editMode;
         switch (this.activeTab) {
+            case "actions":
+                renderActions(content,()=>this.render());
+                break;
             case "shared":
                 resourceManager.render(content, edit);
                 break;
@@ -885,6 +903,7 @@ class MainPanel {
 
     _renderEnemyList(content, edit) {
         this._renderContestHud(content);
+        renderEncounters(content,()=>this.render());
         const enemies = stateManager.getEnemies();
         const wrap = $("<div>").addClass("gm_list");
         const header = $("<div>").addClass("gm_section_header").append(
