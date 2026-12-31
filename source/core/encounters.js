@@ -84,6 +84,6 @@ export async function checkEncounter(id, generationType, reply) {
         const enemy = await rollEnemy(true);
         if (enemy) record.enemy = structuredClone(enemy);
     } catch (err) {
-        if (st.alive()) gmNotify(err.message, "warning");
+        if (st.alive() && !err.reported) gmNotify(err.message, "warning");
     }
 }

@@ -176,6 +176,14 @@ test("per-user model configuration reaches quiet and streaming generation for ea
             assert.equal(value,"ok");
         }
     }
+    f.host.generate.quiet = async input => input.connection_id === "id-warnings"
+        ? {content:"",finish_reason:"content_filter"} : {content:"<nothing/>"};
+    assert.match((await generate("tracker",{warnings:true})).error,/refused/);
+    f.host.generate.quietStream = async function*() {
+        yield {type:"token",token:"I can’t "};
+        yield {type:"token",token:"help with this."};
+    };
+    assert.match((await generate("dice",{},true)).error,/refused/);
     rows = rows.filter(p=>p.name!=="warnings");
     seen.length=0;
     assert.match((await generate("tracker",{warnings:true})).error,/Story warnings/);
@@ -238,4 +246,20 @@ test("chat setup and tracking use the selected persona even before the first mes
     assert.equal((await call("scene","turn")).persona.name,"turn");
     assert.equal((await call("persona","second")).name,"second");
     assert.equal((await call("persona","deleted")).name,"global");
+});
+
+test("portrait library loads every Spindle page including legacy avatars without an image ID",async()=>{
+    const f = fixture();
+    const pages = [];
+    f.host.characters = {list: async ({userId,limit,offset})=>{
+        pages.push([userId,limit,offset]);
+        return {total:202,data:Array.from({length:Math.min(202-offset,limit)},(_,i)=>({id:"card"+(offset+i),name:"Actor",description:"private"}))};
+    }};
+    f.host.personas = {list:async()=>({data:[{name:"Kai",id:"player"}],total:1})};
+    await f.receive({id:"pics",chatId:"main",method:"portraits"},"user","tab");
+    const {value}=f.sent.at(-1).msg;
+    assert.deepEqual(pages,[["user",200,0],["user",200,200]]);
+    assert.equal(value.portraits.at(-1).id,"card201");
+    assert.equal(value.portraits[0].description,undefined);
+    assert.equal(value.personas[0].id,"player");
 });

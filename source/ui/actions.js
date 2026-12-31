@@ -18,15 +18,13 @@ const select = (id,rows,value,onChange) => {
     return el.on("change",() => onChange(el.val()));
 };
 
-let draft = {kind:"skill",local:false}, pending = "", error = "";
+let draft = {kind:"skill",local:false}, pending = "";
 export function chooseAction(actor,entry,kind) {
     draft = {actorId:actor.id,kind,entryId:entry.id,local:draft.local};
-    error = "";
 }
 async function run(label,fn,refresh) {
     if (pending) return;
     pending = label;
-    error = "";
     refresh();
     try {
         await getContext().perform(fn);
@@ -38,8 +36,7 @@ async function run(label,fn,refresh) {
             if (below > 0) view.scrollTop += below + 12;
         });
     } catch (err) {
-        error = err.message;
-        if (getContext().alive()) gmNotify(error,"warning");
+        if (!err.reported && getContext().alive()) gmNotify(err.message,"warning");
     } finally {
         pending = "";
         if (getContext().alive()) refresh();
@@ -49,7 +46,7 @@ async function run(label,fn,refresh) {
 export function renderActions(content,refresh) {
     const data = stateManager.getData();
     const panel = $("<div>").addClass("gm_actions").appendTo(content);
-    const update = patch => { Object.assign(draft,patch); error = ""; refresh(); };
+    const update = patch => { Object.assign(draft,patch); refresh(); };
     const actors = data.characters;
     const actor = actors.find(c => c.id === draft.actorId)
         || playerNames().map(name => stateManager.getCharacter(name)).find(Boolean)
@@ -109,7 +106,7 @@ export function renderActions(content,refresh) {
                 if (skill && Number(entry.cooldown)) notes.push("Cooldown " + entry.cooldown + (Number(entry.cooldown) === 1 ? " turn" : " turns"));
                 if (notes.length) top.append(help(notes.join(" · ")));
             } catch (e) { reason = e.message; }
-            if (reason || error) top.append(help(reason || error).addClass("gm_act_error"));
+            if (reason) top.append(help(reason).addClass("gm_act_error"));
             const submit = button(pending || (skill ? "Use skill" : "Use item"),skill ? "bolt" : "box-open","gm_act_use")
                 .addClass("gm_act_primary").prop("disabled",!!reason || !!pending).on("click",()=>{
                     const req = {...draft,resource:resource.val(),delta:Number(delta.val())};
@@ -137,27 +134,45 @@ export function renderActions(content,refresh) {
     if (pending) panel.find("input,button,select").prop("disabled",true);
 }
 
+let showEncounters;
 export function renderEncounters(content,refresh) {
     const cfg = automation();
     const card = box().addClass("gm_encounters");
     const roll = button(pending || "Random enemy","dice","gm_enemy_roll").addClass("gm_act_primary")
         .prop("disabled",!encounterAvailable() || !!pending)
         .on("click",()=>run("Generating…",()=>rollEnemy(),refresh));
+    const settings = $("<div>").attr("id","gm_encounter_options");
+    const status = help("");
+    const chevron = $("<i>").addClass("fa-solid");
+    const heading = $('<button type="button" aria-controls="gm_encounter_options">')
+        .addClass("gm_encounter_toggle").append(chevron,$("<b>").text("Encounters"),status);
+    const display = () => {
+        const open = showEncounters ?? !window.matchMedia("(max-width:768px),(pointer:coarse) and (max-width:1100px)").matches;
+        settings.prop("hidden",!open);
+        heading.attr("aria-expanded",String(open));
+        chevron.toggleClass("fa-chevron-down",open).toggleClass("fa-chevron-right",!open);
+        const opts = automation();
+        status.text(stateManager.getEnemies().length + "/" + opts.limit + " active · " +
+            (opts.encounters ? opts.chance + "% auto" : "Auto off"));
+    };
+    heading.on("click",()=>{ showEncounters = settings.prop("hidden"); display(); });
     const toggle = $('<input id="gm_auto_enemy" type="checkbox">').prop("checked",cfg.encounters)
-        .on("change",()=>configureAutomation({encounters:toggle.prop("checked")}));
+        .on("change",()=>{ configureAutomation({encounters:toggle.prop("checked")}); display(); });
     const number = (key,max) => {
         const input = $('<input type="number" min="1" step="1">').attr({id:"gm_enemy_"+key,max}).val(cfg[key]);
         return input.on("change",()=> {
             configureAutomation({[key]:Number(input.val())});
             input.val(automation()[key]);
+            display();
             roll.prop("disabled", !encounterAvailable() || !!pending);
         });
     };
     const theme = $('<input maxlength="200" id="gm_enemy_theme" placeholder="Optional theme, e.g. forest spirits">').val(cfg.theme)
         .on("input",()=>configureAutomation({theme:theme.val()}));
-    card.append(line($("<b>").text("Random encounters"),help(stateManager.getEnemies().length+" active")),theme,
+    settings.append(theme,
         line(field("Chance per turn (%)",number("chance",100)),field("Active enemy limit",number("limit",12))),
-        $("<label>").addClass("gm_act_check").append(toggle," Roll automatically after tracked turns"),
-        roll);
+        $("<label>").addClass("gm_act_check").append(toggle," Roll automatically after tracked turns"));
+    display();
+    card.append(heading,roll,settings);
     content.append(card);
 }

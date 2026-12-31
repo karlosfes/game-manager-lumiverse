@@ -1,22 +1,12 @@
 // Prefer a private uploaded portrait, then a matching character or persona.
 import { getContext } from "../host/context.js";
-import { stateManager } from "../core/stateManager.js";
+import { playerNames } from "../core/stateManager.js";
 import { logDebug } from "../core/debug.js";
 
-const _cache = new Map(); // name (lowercase) -> { resolution, expires }
-const _hooks = new Set(); // fn(name, resolution) subscribers
-const _colorCache = new Map(); // url -> "rgb(r, g, b)" | null
-const NULL_TTL = 30 * 1000; // misses are retried after this long
-
-//
-
-async function _fromUpload(key) {
-    const file = stateManager.getCharacters().find(c => String(c.name).toLowerCase() === key)?.avatarFile;
-    if (!/^gm-[a-f0-9-]+$/.test(file)) return null;
-    const url = await getContext().call("portraitRead", { file });
-    return url ? { url, fullUrl: url, source: "upload" } : null;
-}
-
+const _cache = new Map();
+const _colorCache = new Map();
+const norm = v => String(v ?? "").normalize("NFKC").toLowerCase().trim().replace(/\s+/g, " ");
+let library;
 // ---------- name matching ----------
 // Index of the first name that equals the key, else the first whose WORD
 // sequence contains the other's words contiguously and in the same order,
@@ -43,48 +33,93 @@ function _findNameIndex(key, names) {
     });
 }
 
-//
-
-function cardImage(key, candidates, source) {
-    const idx = _findNameIndex(key, candidates.map(c => String(c.name).toLowerCase()));
-    const id = candidates[idx]?.image_id;
-    if (!id) return null;
-    const url = "/api/v1/images/" + encodeURIComponent(id);
-    return { url, fullUrl: url, source };
-}
-function _fromCharacter(key) { return cardImage(key, getContext().portraits, "character"); }
-function _fromPersona(key) { return cardImage(key, getContext().personas, "persona"); }
-
-export async function resolveAvatar(name) {
-    const key = String(name ?? "").toLowerCase();
-    const cached = _cache.get(key);
-    if (cached && (!cached.expires || cached.expires > Date.now())) return cached.resolution;
-
-    let resolution = null;
-    try {
-        resolution = await _fromUpload(key) || await _fromCharacter(key) || await _fromPersona(key);
-    } catch (e) {
-        logDebug("avatar resolution failed for", name, e);
-        resolution = null;
+// Host avatar routes account for legacy files, crops and chat-specific add-ons.
+export function portraitCandidates(sheet, ctx, index, player) {
+    const keys = [sheet.name, ...(Array.isArray(sheet.aliases) ? sheet.aliases : [])].map(norm).filter(Boolean);
+    const candidates = new Map();
+    const add = (record, source) => {
+        if (!record) return;
+        const {id, image_id, updated_at} = record;
+        if (id) {
+            const path = "/api/v1/" + (source === "persona" ? "personas/" : "characters/") + encodeURIComponent(id) + "/avatar";
+            const chat = source === "persona" ? "&chat_id=" + encodeURIComponent(ctx.chatId) : "";
+            const suffix = chat + "&v=" + encodeURIComponent(updated_at || image_id || "");
+            const url = path + "?size=sm" + suffix;
+            candidates.set(url,{url,fullUrl:path+"?size=lg"+suffix,source});
+        }
+        if (image_id) {
+            const url = "/api/v1/images/" + encodeURIComponent(image_id);
+            candidates.set(url,{url,fullUrl:url,source});
+        }
+    };
+    const card = ctx.characters?.[0];
+    if (keys.some(k => k === "{{user}}" || player.map(norm).includes(k))) add(ctx.persona,"persona");
+    if (keys.some(k => k === "{{char}}" || k === norm(card?.name))) add(card,"character");
+    const groups = [[index.portraits || [],"character"],[index.personas || [],"persona"]];
+    for (const key of keys) {
+        for (const [rows,source] of groups) {
+            for (const row of rows) if (norm(row.name) === key) add(row,source);
+        }
     }
-
-    // Positives are cached until cleared; misses get a short TTL so a lookup
-    // that ran before ST finished loading retries instead of sticking as the
-    // placeholder forever.
-    _cache.set(key, { resolution, expires: resolution ? 0 : Date.now() + NULL_TTL });
-
-    for (const cb of _hooks) {
-        try { cb(name, resolution); } catch (e) { console.error("[Game Manager] avatar hook error", e); }
+    for (const [rows,source] of groups) {
+        const names = rows.map(c=>norm(c.name));
+        for (const key of keys) add(rows[_findNameIndex(key,names)],source);
     }
-    return resolution;
+    return [...candidates.values()];
 }
 
-// Compat wrapper: just the display URL (or null for the placeholder).
-export async function getCharacterAvatar(name) {
-    return (await resolveAvatar(name))?.url ?? null;
+function loads(url) {
+    return new Promise(resolve => {
+        const image = new Image();
+        image.onload = () => resolve(image.naturalWidth > 0);
+        image.onerror = () => resolve(false);
+        image.src = url;
+    });
 }
 
-//
+async function lookup(sheet, ctx, players) {
+    if (/^gm-[a-f0-9-]{36}$/.test(sheet.avatarFile)) {
+        try {
+            const url = await ctx.call("portraitRead", {file:sheet.avatarFile});
+            if (url && await loads(url)) return {url,fullUrl:url,source:"upload"};
+        } catch (e) { logDebug("Custom portrait unavailable", e.message); }
+    }
+    // The active chat's portraits work immediately, even while a large
+    // library is loading. Only request that library for unmatched actors.
+    const tried = new Set();
+    for (const pass of [0,1]) {
+        if (!ctx.alive()) return null;
+        if (pass && !library) library = ctx.call("portraits").catch(e => {
+            logDebug("Portrait library unavailable",e.message);
+            library = null;
+            return {};
+        });
+        const index = pass ? await library : {};
+        for (const candidate of portraitCandidates(sheet,ctx,index,players)) {
+            if (tried.has(candidate.url)) continue;
+            tried.add(candidate.url);
+            if (await loads(candidate.url)) return candidate;
+        }
+    }
+    return null;
+}
+
+export function resolveAvatar(sheet) {
+    const ctx = getContext(), players = playerNames();
+    const id = JSON.stringify([sheet.id,sheet.name,sheet.aliases,sheet.avatarFile,players,ctx.persona?.id,ctx.persona?.image_id,ctx.characters[0]?.image_id]);
+    if (!_cache.has(id)) _cache.set(id,lookup(sheet,ctx,players).catch(e=>{
+        logDebug("Portrait lookup failed", e.message);
+        _cache.delete(id);
+        return null;
+    }));
+    return _cache.get(id);
+}
+
+export function clearAvatarCache() {
+    library = null;
+    _cache.clear();
+    _colorCache.clear();
+}
 
 // Average color of a picture ("almost just the color of the image"): drawn
 // to a tiny canvas and averaged. Same-origin pictures only — a tainted canvas
@@ -145,25 +180,6 @@ function _rgbToHsl(r, g, b) {
     }
     return [h, s, l];
 }
-
-//
-
-// Hook API — fired after every resolution with (name, { url, fullUrl, source }).
-// Returns an unsubscribe function.
-export function onAvatarResolved(cb) {
-    _hooks.add(cb);
-    return () => _hooks.delete(cb);
-}
-
-export function offAvatarResolved(cb) {
-    _hooks.delete(cb);
-}
-
-export function clearAvatarCache() {
-    _cache.clear();
-}
-
-//
 
 // Keep image bytes out of the per-turn snapshots. Rasterize to bound
 // storage and WebSocket traffic and to drop embedded file metadata.

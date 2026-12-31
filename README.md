@@ -1,8 +1,10 @@
 # Game Manager for Lumiverse
 
-Game Manager 0.3.0 ports [Game Manager 1.75 for SillyTavern](https://github.com/closuretxt/game-manager-st/tree/b29e92009445129840712eab5b5b44c13c4fda81) to Lumiverse with Spindle. Run a campaign with a party, roster, inventory, shared resources, progression, skill trees, bonds, a world clock and contests. Import a campaign or start one in a chat.
+Game Manager 0.3.1 ports [Game Manager 1.75 for SillyTavern](https://github.com/closuretxt/game-manager-st/tree/b29e92009445129840712eab5b5b44c13c4fda81) to Lumiverse with Spindle. Run a campaign with a party, roster, inventory, shared resources, progression, skill trees, bonds, a world clock and contests. Import a campaign or start one in a chat.
 
 **Upgrading** — Use **Update** on the existing Git installation in Spindle, then reload the browser tab. Local ZIP users can replace the files inside `extensions/game_manager/repo/` and restart Lumiverse. Keep your extension data. Existing saves and model selections carry over. If the frontend UUID check prevented installation, retry the Git URL below.
+
+**On phones**, tap a roll, combat round or error to expand the details. Tap **Encounters** to adjust the automatic roll chance and enemy limit. The pencil exposes the camera button for party and enemy portraits. Recruiting an enemy keeps their portrait, level, experience and skill tree.
 
 **Automatic tracking is on for new installations**, as in SillyTavern. Check **Models by feature** before sending a message. A normal turn can make extra paid calls before and after narration. If an older installation saved tracking as off, the update preserves it. Use the panel power button to turn it on and check **Agentic updates** in settings.
 
@@ -20,7 +22,7 @@ The prebuilt extension is at the repository root. No build or changes to Lumiver
 
 If **Install from Source** says `could not read Username` and `terminal prompts disabled`, check that the URL above points to a public repository. Android’s bundled Git client cannot prompt for sign-in. Logging in with the phone's browser will let you download a file, but the Git client runs separately. Avoid embedding a GitHub token in the URL because Git can store it on disk.
 
-**Use this device** users with a debuggable Android build can [download the Android installation kit](https://github.com/karlosfes/game-manager-lumiverse/raw/refs/heads/main/downloads/Game-Manager-Android.zip). [Follow the USB instructions](docs/android-install.md) on a trusted computer with Python and Android Platform-Tools. The [installer source](downloads/install-android.py) copies the verified 0.3.0 package only for a first install. Then use **Spindle → Extensions → Add Extension → Import Local**. This button scans the server's app directory, so selecting an archive in the phone's Downloads folder is insufficient.
+**Use this device** users with a debuggable Android build can [download the Android installation kit](https://github.com/karlosfes/game-manager-lumiverse/raw/refs/heads/main/downloads/Game-Manager-Android.zip). [Follow the USB instructions](docs/android-install.md) on a trusted computer with Python and Android Platform-Tools. The [installer source](downloads/install-android.py) copies the verified 0.3.1 package only for a first install. Then use **Spindle → Extensions → Add Extension → Import Local**. This button scans the server's app directory, so selecting an archive in the phone's Downloads folder is insufficient.
 
 If your app connects to a separate Lumiverse server, use the following steps on that server. For a public repository, Install from Source can clone without GitHub credentials.
 

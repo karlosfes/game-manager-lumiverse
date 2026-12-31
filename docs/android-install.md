@@ -1,4 +1,4 @@
-Game Manager 0.3.0 for Lumiverse Android
+Game Manager 0.3.1 for Lumiverse Android
 ========================================
 
 Use this for a first installation on your own phone with "Use this device".
@@ -39,5 +39,7 @@ Keep your campaign data. Uninstalling Lumiverse may erase local games.
 This is the local build. Automatic Git updates are disabled. Do not paste a
 personal access token into the extension URL. Git can save the URL on disk.
 
-Verified with a simulated device transport and Lumiverse's actual Spindle
-import and startup. A physical Android device was unavailable for testing.
+The installer was checked with a simulated USB device. The mobile UI and
+Spindle tests ran with the server and frontend extracted from the Android
+nightly APK 0.3.5-nightly.20261230.96 in touch-enabled Chromium. Native
+Android installation and WebView operation remain unverified.

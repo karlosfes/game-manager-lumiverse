@@ -6384,6 +6384,41 @@ var require_jquery = __commonJS({
   }
 });
 
+// host/viewport.js
+function bindViewport(root, notices, dialog) {
+  const viewport = window.visualViewport;
+  const nodes = [root, notices, dialog].filter(Boolean);
+  let frame;
+  function resize() {
+    const height = viewport?.height || innerHeight;
+    const top = viewport?.offsetTop || 0;
+    for (const el of nodes) {
+      el.style.setProperty("--gm-vh", Math.floor(height) + "px");
+      el.style.setProperty("--gm-vtop", Math.floor(top) + "px");
+      el.classList.toggle("gm_short", height < 465);
+    }
+    const field = document.activeElement;
+    if (field && nodes.some((el) => el.contains(field)) && field.matches("input,textarea,select")) {
+      const rect = field.getBoundingClientRect();
+      if (rect.bottom > height + top - 8 || rect.top < top) field.scrollIntoView({ block: "nearest" });
+    }
+  }
+  function queue() {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(resize);
+  }
+  resize();
+  window.addEventListener("resize", queue);
+  viewport?.addEventListener("resize", queue);
+  viewport?.addEventListener("scroll", queue);
+  return () => {
+    cancelAnimationFrame(frame);
+    window.removeEventListener("resize", queue);
+    viewport?.removeEventListener("resize", queue);
+    viewport?.removeEventListener("scroll", queue);
+  };
+}
+
 // host/requestId.js
 function requestId(ctx) {
   if ((ctx.host?.capabilities?.["frontend-uuid-v1"] ?? 0) >= 1 && typeof ctx.uuid?.v4 === "function") {
@@ -6668,8 +6703,6 @@ function createGame(host, $, notify) {
       context = {
         ...host2,
         chatMetadata: { game_manager: host2.loaded.game.data.manager || {} },
-        portraits: host2.loaded.portraits,
-        personas: host2.loaded.personas,
         chat: [],
         getCurrentChatId: () => host2.chatId,
         saveChat: () => host2.changed("save"),
@@ -8155,7 +8188,8 @@ function createGame(host, $, notify) {
       c.progression = {
         level: Math.max(1, Math.trunc(Number(p.level) || 1)),
         exp: Math.max(0, Math.trunc(Number(p.exp) || 0)),
-        skill_points: Math.max(0, Math.trunc(Number(p.skill_points) || 0))
+        skill_points: Math.max(0, Math.trunc(Number(p.skill_points) || 0)),
+        attr_points: Math.max(0, Math.trunc(Number(p.attr_points) || 0))
       };
     }
     function _normalizeSkillTree(c) {
@@ -8200,23 +8234,23 @@ function createGame(host, $, notify) {
       if (!list.length || name == null || String(name).trim() === "") return null;
       const raw = String(name).trim().toLowerCase();
       let hits = list.filter((e) => String(e?.name ?? "").trim().toLowerCase() === raw);
-      const norm3 = normalizeName(raw);
-      if (!hits.length && norm3) {
-        hits = list.filter((e) => normalizeName(e?.name) === norm3);
+      const norm4 = normalizeName(raw);
+      if (!hits.length && norm4) {
+        hits = list.filter((e) => normalizeName(e?.name) === norm4);
       }
-      if (!hits.length && norm3 && !norm3.includes(" ")) {
+      if (!hits.length && norm4 && !norm4.includes(" ")) {
         const initials = (e) => {
           const words = normalizeName(e?.name).split(" ").filter(Boolean);
           return words.length > 1 ? words.map((w) => w[0]).join("") : "";
         };
-        hits = list.filter((e) => initials(e) && initials(e) === norm3);
+        hits = list.filter((e) => initials(e) && initials(e) === norm4);
       }
-      if (!hits.length && norm3) {
-        const group = NAME_ALIAS_GROUPS.find((g) => g.includes(norm3));
+      if (!hits.length && norm4) {
+        const group = NAME_ALIAS_GROUPS.find((g) => g.includes(norm4));
         if (group) hits = list.filter((e) => group.includes(normalizeName(e?.name)));
       }
-      if (!hits.length && norm3) {
-        const words = norm3.split(" ").filter(Boolean);
+      if (!hits.length && norm4) {
+        const words = norm4.split(" ").filter(Boolean);
         if (words.length) {
           hits = list.filter((e) => {
             const cand = normalizeName(e?.name).split(" ").filter(Boolean);
@@ -8457,17 +8491,15 @@ function createGame(host, $, notify) {
             this.emitChange("rename_character");
             return true;
           },
-          // Uploaded avatar: only the servable file URL is stored here (the
-          // full-quality file lives in ST's "user/files/" folder, uploaded via
-          // util/avatars.js). Survives renames since it hangs off the character.
+          // Custom portrait bytes stay in Spindle user storage. The sheet carries the file ID.
           setCharacterAvatarFile(id, file) {
-            const c = this.getCharacter(id);
+            const c = this.getSheet(id);
             if (!c || !file) return;
             c.avatarFile = file;
             this.emitChange("set_avatar");
           },
           clearCharacterAvatarFile(id) {
-            const c = this.getCharacter(id);
+            const c = this.getSheet(id);
             if (!c || !c.avatarFile) return;
             delete c.avatarFile;
             this.emitChange("clear_avatar");
@@ -8475,7 +8507,7 @@ function createGame(host, $, notify) {
           // Vertical crop of the party-row banner, as a background-position-y
           // percentage. null clears it back to the CSS default.
           setCharacterBannerY(id, y) {
-            const c = this.getCharacter(id);
+            const c = this.getSheet(id);
             if (!c) return;
             if (y == null) delete c.bannerY;
             else c.bannerY = Math.max(0, Math.min(100, Math.round(y)));
@@ -9023,52 +9055,65 @@ function createGame(host, $, notify) {
             this.emitChange("purge_enemy");
           },
           // ---------- conversions (full sheet preserved in every direction) ----------
-          // Roster ally -> enemy (restores their saved sheet when they had one).
+          // Move the actual sheet. Reconstructing just its containers loses the level,
+          // skill tree, bond, portrait, aliases and references to the sheet ID.
+          _moveSheet(sheet, side) {
+            const d = this.getData();
+            if (!sheet.id || [...d.characters, ...d.enemies].some((c) => c.id === sheet.id)) sheet.id = genId();
+            for (const key3 of CHARACTER_CONTAINERS) {
+              if (!Array.isArray(sheet[key3])) sheet[key3] = [];
+            }
+            _normalizeProgression(sheet);
+            if (side === "party") {
+              _normalizeSkillTree(sheet);
+              d.characters.push(sheet);
+              d.activeCharacterId = sheet.id;
+            } else {
+              d.enemies.push(sheet);
+            }
+            this._conformLinked(sheet);
+            return sheet;
+          },
           rosterToEnemy(id) {
             const d = this.getData();
             const entry = d.roster.find((x) => x.id === id);
             if (!entry) return null;
             d.roster = d.roster.filter((x) => x.id !== id);
-            return this.addEnemy(entry.name, entry.sheet || null);
+            if (!entry.sheet) return this.addEnemy(entry.name);
+            const sheet = entry.sheet;
+            sheet.name = entry.name;
+            if (entry.template_link) sheet.template_link = true;
+            this._moveSheet(sheet, "enemy");
+            this.emitChange("roster_to_enemy");
+            return sheet;
           },
-          // Enemy joins the party (recruited) — keeps their full sheet.
           enemyToCharacter(id) {
             const d = this.getData();
             const enemy = d.enemies.find((c) => c.id === id);
             if (!enemy) return null;
-            const sheet = {};
-            for (const key3 of CHARACTER_CONTAINERS) sheet[key3] = structuredClone(enemy[key3] || []);
             d.enemies = d.enemies.filter((c) => c.id !== id);
-            return this.addCharacter(enemy.name, sheet, { link: false });
+            this._moveSheet(enemy, "party");
+            this.emitChange("add_character");
+            return enemy;
           },
-          // Party member defects to the enemy side — keeps their full sheet.
           characterToEnemy(id) {
             const d = this.getData();
             const char = d.characters.find((c) => c.id === id);
             if (!char) return null;
-            const sheet = {};
-            for (const key3 of CHARACTER_CONTAINERS) sheet[key3] = structuredClone(char[key3] || []);
             d.characters = d.characters.filter((c) => c.id !== id);
-            if (d.activeCharacterId === id) {
-              d.activeCharacterId = d.characters[0]?.id ?? null;
-            }
-            const enemy = { id: genId(), name: char.name };
-            for (const key3 of CHARACTER_CONTAINERS) enemy[key3] = sheet[key3];
-            d.enemies.push(enemy);
-            this._conformLinked(enemy);
+            if (d.activeCharacterId === id) d.activeCharacterId = d.characters[0]?.id ?? null;
+            this._moveSheet(char, "enemy");
             this.emitChange("character_to_enemy");
-            return enemy;
+            return char;
           },
-          // Enemy demoted to a lightweight roster ally — keeps their full sheet.
           enemyToRoster(id) {
             const d = this.getData();
             const enemy = d.enemies.find((c) => c.id === id);
             if (!enemy) return null;
-            const sheet = {};
-            for (const key3 of CHARACTER_CONTAINERS) sheet[key3] = structuredClone(enemy[key3] || []);
             d.enemies = d.enemies.filter((c) => c.id !== id);
             const entry = defaultEntry("roster", { name: enemy.name, note: "" });
-            entry.sheet = { ...sheet, id: enemy.id, name: enemy.name, progression: structuredClone(enemy.progression) };
+            entry.sheet = structuredClone(enemy);
+            if (enemy.template_link) entry.template_link = true;
             d.roster.push(entry);
             this.emitChange("enemy_to_roster");
             return entry;
@@ -11049,10 +11094,10 @@ function createGame(host, $, notify) {
       const hits = list.filter((x) => (aliasesOf(x) || []).some((a) => sameName(a, name)));
       return hits.length === 1 ? hits[0] : null;
     }
-    function planRotation(d, report2 = {}, { cap = 6, keepNames = [] } = {}) {
+    function planRotation(d, report = {}, { cap = 6, keepNames = [] } = {}) {
       const chars = d?.characters || [];
       const out = [];
-      for (const name of report2.leave || []) {
+      for (const name of report.leave || []) {
         const c = findActor(chars, name, (x) => x.aliases);
         if (!c || out.includes(c.id) || c.pinned || keepNames.some((k) => sameName(k, c.name))) continue;
         out.push(c.id);
@@ -11060,7 +11105,7 @@ function createGame(host, $, notify) {
       if (out.length && out.length === chars.length) out.shift();
       const free = Math.max(0, cap - (chars.length - out.length));
       const ins = [];
-      for (const name of report2.join || []) {
+      for (const name of report.join || []) {
         const r = findActor(d?.roster || [], name, (x) => x.sheet?.aliases);
         if (!r?.sheet || ins.includes(r.id)) continue;
         ins.push(r.id);
@@ -11424,23 +11469,23 @@ function createGame(host, $, notify) {
       return applied;
     }
     function parseSceneCast(raw) {
-      const report2 = { leave: [], join: [] };
+      const report = { leave: [], join: [] };
       CAST_RE.lastIndex = 0;
       let m;
       while ((m = CAST_RE.exec(raw || "")) !== null) {
         const attrs = parseAttrs(m[2] || "");
         const name = String(attrs.name ?? decodeEntities(m[3] ?? "")).trim();
-        if (name) report2[m[1].toLowerCase()].push(name);
+        if (name) report[m[1].toLowerCase()].push(name);
       }
-      return report2;
+      return report;
     }
-    function applySceneCast(report2) {
-      const plan = planRotation(stateManager.getData(), report2, {
+    function applySceneCast(report) {
+      const plan = planRotation(stateManager.getData(), report, {
         cap: Math.max(1, Math.trunc(Number(gmSettings().max_party_size) || 6)),
         keepNames: playerNames()
       });
       const moved = stateManager.applyRotation(plan);
-      logDebug(`toolParser: scene cast — out [${moved.out.join(", ")}], in [${moved.in.join(", ")}] (reported leave [${report2.leave.join(", ")}], join [${report2.join.join(", ")}])`);
+      logDebug(`toolParser: scene cast — out [${moved.out.join(", ")}], in [${moved.in.join(", ")}] (reported leave [${report.leave.join(", ")}], join [${report.join.join(", ")}])`);
       return moved.out.length + moved.in.length;
     }
     function applyToolBlocks(blocks, { autoCreateChars = false, now = null } = {}) {
@@ -11605,24 +11650,43 @@ function createGame(host, $, notify) {
         };
       }
     });
+    function checkModelReply(response) {
+      const text = typeof response === "string" ? response : response?.content;
+      const declined = response?.refusal || /^(content_filter|safety|refusal)$/i.test(response?.finish_reason);
+      const prefix = /^\s*(?:(?:I[’']m sorry|I apologize|Sorry)[,.! ]+(?:but )?)?I (?:can(?:not|[’']t)|won[’']t|am unable to) (?:assist|help|comply|fulfi[l]+|provide|generate|respond|continue|process|write|complete|create)\b/i;
+      if (declined || prefix.test(text)) {
+        const detail = String(response?.refusal || text || "").trim().slice(0, 1200);
+        throw new Error("Model refused the request." + (detail ? " " + detail : ""));
+      }
+      return text;
+    }
+    var init_reply = __esm({
+      "host/reply.js"() {
+      }
+    });
     async function generateFor(feature, messages, { stream = false, onChunk, parts } = {}) {
       const host2 = getContext();
       try {
-        return await host2.call("generate", {
+        const response = await host2.call("generate", {
           feature,
           messages,
           stream,
           parts,
           activeId: host2.turnConnection || host2.activeConnection()
         }, onChunk);
-      } catch (error2) {
-        if (host2.alive()) gmNotify(error2.message || "Game Manager generation failed.", "error");
-        throw error2;
+        return checkModelReply(response);
+      } catch (error) {
+        if (host2.alive()) {
+          gmNotify(error.message || "Game Manager generation failed.", "error");
+          if (error instanceof Error) error.reported = true;
+        }
+        throw error;
       }
     }
     var init_connectionService = __esm({
       "util/connectionService.js"() {
         init_context();
+        init_reply();
         init_debug();
       }
     });
@@ -18573,6 +18637,61 @@ ${wish}`);
       if (!msg?.gm_log && !mesEl.querySelector(".gm_msg_log")) return;
       renderInto2(mesEl, msg);
     });
+    function compactBubble(bubble) {
+      const el = bubble.el;
+      const toggle = $('<button type="button" class="gm_peek" aria-expanded="false"></button>');
+      const text = $("<span>").addClass("gm_peek_text");
+      const icon = $("<i>").addClass("fa-solid fa-dice-d20");
+      const more = $("<i>").addClass("fa-solid fa-chevron-up");
+      const dismiss = $('<button type="button" class="gm_peek_close" aria-label="Dismiss result">×</button>');
+      const row = $("<div>").addClass("gm_peek_row").append(toggle.append(icon, text, more), dismiss);
+      const update = () => {
+        const lines = el.find(".gm_status_line");
+        const latest = lines.last().text();
+        const heading = el.find(".gm_dice_status,.gm_status_text").first().text();
+        const title = latest || heading || "Game Manager";
+        text.text((lines.length > 1 ? lines.length + " updates · " : "") + title);
+        icon.toggleClass("fa-dice-d20", !lines.length).toggleClass("fa-bell", !!lines.length);
+      };
+      toggle.on("click", () => {
+        const open = !el.hasClass("gm_peek_open");
+        el.toggleClass("gm_peek_open", open);
+        toggle.attr("aria-expanded", String(open));
+        more.toggleClass("fa-chevron-down", open).toggleClass("fa-chevron-up", !open);
+        if (open) clearTimeout(bubble._closeTimer);
+        else if (el.is(".gm_status_done,.gm_note_only,.gm_dice_resolved")) {
+          clearTimeout(bubble._closeTimer);
+          bubble._closeTimer = setTimeout(() => bubble.close(), 3e3);
+        }
+      });
+      dismiss.on("click", () => {
+        el.addClass("gm_peek_dismissed").removeClass("gm_peek_open");
+        if (el.is(".gm_status_done,.gm_note_only,.gm_dice_resolved")) bubble.close(true);
+      });
+      el.prepend(row);
+      update();
+      return update;
+    }
+    function scheduleBubble(bubble, delay) {
+      clearTimeout(bubble._closeTimer);
+      if (!bubble.el?.hasClass("gm_peek_open")) bubble._closeTimer = setTimeout(() => bubble.close(), delay);
+    }
+    function resultGroup(contents, label) {
+      const group = $("<div>").addClass("gm_result_group");
+      const button2 = $('<button type="button" aria-expanded="false"></button>').addClass("gm_result_label");
+      button2.append($("<i>").addClass("fa-solid fa-dice-d20"), $("<span>").text(label));
+      button2.on("click", (e) => {
+        e.stopPropagation();
+        button2.attr("aria-expanded", String(button2.attr("aria-expanded") !== "true"));
+      });
+      return group.append(button2, $("<div>").addClass("gm_result_rows").append(contents));
+    }
+    function roundSummary(cards) {
+      const groups = cards?.groups || [];
+      const first = groups[0];
+      const label = [first?.who, first?.result].filter(Boolean).join(" · ") || "Round results";
+      return groups.length > 1 ? label + " · +" + (groups.length - 1) + " more" : label;
+    }
     init_context();
     var input = () => document.querySelector('textarea[name="chat-message"]');
     var composerAnchor = () => document.querySelector('[data-spindle-mount="chat_composer_above"]')?.parentElement || input();
@@ -18601,6 +18720,7 @@ ${wish}`);
     }
     var StatusBubble = class {
       constructor() {
+        this._compact = null;
         this.el = null;
         this.head = null;
         this.icon = null;
@@ -18611,6 +18731,7 @@ ${wish}`);
       }
       // Hugs the top edge of the send form, centered (same anchor as the dice bubble).
       _position() {
+        this._compact?.();
         if (!this.el) return;
         const sf = composerAnchor();
         if (!sf) return;
@@ -18643,12 +18764,13 @@ ${wish}`);
         }
         this.lines = $("<div>").addClass("gm_status_lines");
         this.el.append(this.lines);
+        this._compact = compactBubble(this);
         this._position();
         return this;
       }
       // Shows (or updates) the bubble with a spinner — the pipeline is working.
       show(text) {
-        if (!this.el || this._isNotification) this._build(text);
+        if (!this.el || this._isNotification || this.el.hasClass("gm_status_done")) this._build(text);
         else this.status.text(text || "");
         this._isNotification = false;
         this.icon.attr("class", "fa-solid fa-compass gm_status_spin");
@@ -18690,7 +18812,7 @@ ${wish}`);
         this.icon.attr("class", "fa-solid fa-circle-check gm_status_check");
         this.el.addClass("gm_status_done");
         clearTimeout(this._closeTimer);
-        this._closeTimer = setTimeout(() => this.close(), 2600);
+        scheduleBubble(this, 2600);
         this._position();
         return this;
       }
@@ -18711,7 +18833,7 @@ ${wish}`);
         this.lines.append(this._line(text, html));
         this._position();
         clearTimeout(this._closeTimer);
-        this._closeTimer = setTimeout(() => this.close(), timeout);
+        scheduleBubble(this, timeout);
         return this;
       }
       close(instant = false) {
@@ -18720,6 +18842,7 @@ ${wish}`);
         this._isNotification = false;
         if (!this.el) return;
         const el = this.el;
+        this._compact = null;
         this.el = null;
         this.head = null;
         this.icon = null;
@@ -18884,7 +19007,7 @@ ${wish}`);
         const enemy = await rollEnemy(true);
         if (enemy) record2.enemy = structuredClone(enemy);
       } catch (err) {
-        if (st.alive()) gmNotify(err.message, "warning");
+        if (st.alive() && !err.reported) gmNotify(err.message, "warning");
       }
     }
     init_characterSpawner();
@@ -19174,6 +19297,7 @@ ${wish}`);
     var rollAttachment = () => !!extension_settings[extensionName]?.roll_attachment;
     var DiceBubble = class {
       constructor() {
+        this._compact = null;
         this.el = null;
         this.tierEls = /* @__PURE__ */ new Map();
         this._faceTimer = null;
@@ -19183,6 +19307,7 @@ ${wish}`);
       }
       // Centers the bubble horizontally over the chat input bar, hugging its top edge.
       _position() {
+        this._compact?.();
         const sf = composerAnchor();
         if (!sf) return;
         const rect = sf.getBoundingClientRect();
@@ -19243,6 +19368,7 @@ ${wish}`);
         this.head.append(this.icon, this.status);
         this.tiers = $("<div>").addClass("gm_dice_tiers");
         this.el.append(this.head, this.tiers);
+        this._compact = compactBubble(this);
         this._startDiceCycle();
         this._position();
         return this;
@@ -19280,6 +19406,7 @@ ${wish}`);
         this.status.find(".gm_dice_shimmer").remove();
         this.status.text(`${winner.name} — ${winner.outcome}`);
         this.el.addClass("gm_dice_resolved");
+        this._compact?.();
         this._scheduleClose(4200);
       }
       resolveNoRoll() {
@@ -19289,11 +19416,12 @@ ${wish}`);
         this.status.find(".gm_dice_shimmer").remove();
         this.status.text("No roll needed.");
         this.el.addClass("gm_dice_resolved");
+        this._compact?.();
         this._scheduleClose(1500);
       }
       _scheduleClose(ms) {
         clearTimeout(this._closeTimer);
-        this._closeTimer = setTimeout(() => this.close(), ms);
+        scheduleBubble(this, ms);
       }
       close(instant = false) {
         clearTimeout(this._closeTimer);
@@ -19303,6 +19431,7 @@ ${wish}`);
         this._sweepTimer = null;
         if (!this.el) return;
         const el = this.el;
+        this._compact = null;
         this.el = null;
         this.tierEls.clear();
         if (instant) {
@@ -19326,9 +19455,25 @@ ${wish}`);
       chip.find(".mes_file_size").text(tier).attr("title", tier);
       chip.find(".mes_file_open, .mes_file_delete").remove();
       chip.append($("<div>").addClass("gm_roll_file_outcome").text(decodeEntities(outcome)));
+      chip.attr({ role: "button", tabindex: 0, "aria-expanded": "false" });
+      chip.on("click keydown", (e) => {
+        if (e.type === "keydown" && !["Enter", " "].includes(e.key)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        chip.toggleClass("gm_roll_open").attr("aria-expanded", String(chip.hasClass("gm_roll_open")));
+      });
       const wrap = mesEl.querySelector(".gm_cards");
-      if (wrap) $(wrap).append(chip);
-      else $(mesEl.querySelector(".gm_anchor")).after(chip);
+      if (wrap) {
+        const rows = wrap.querySelector(".gm_result_rows");
+        if (rows) {
+          $(rows).append(chip);
+          $(wrap).find(".gm_result_label span").text(rows.children.length + " rolls");
+        } else {
+          $(wrap).append(chip);
+          const chips = $(wrap).children(".gm_roll_file");
+          if (chips.length > 1) $(wrap).append(resultGroup(chips, chips.length + " rolls"));
+        }
+      } else $(mesEl.querySelector(".gm_anchor")).after(chip);
       logDebug("roll attachment: chip appended", { title, tier, wrapper: !!wrap });
       return true;
     }
@@ -19363,6 +19508,7 @@ ${wish}`);
     var richUI = () => !!extension_settings[extensionName]?.combat_rich_clash_ui;
     var CombatBubble = class {
       constructor() {
+        this._compact = null;
         this.el = null;
         this.groupsEl = null;
         this._groupEls = [];
@@ -19388,6 +19534,7 @@ ${wish}`);
       }
       // Centers the bubble horizontally over the chat input bar, hugging its top edge.
       _position() {
+        this._compact?.();
         const sf = composerAnchor();
         if (!sf) return;
         const rect = sf.getBoundingClientRect();
@@ -19417,6 +19564,7 @@ ${wish}`);
         this.actionsEl.append(this.partyCol);
         this.groupsEl = $("<div>").addClass("gm_combat_groups");
         this.el.append(this.head, this.actionsEl, this.groupsEl);
+        this._compact = compactBubble(this);
         this._groupEls = [];
         this._actionCount = 0;
         this.enemyCol = null;
@@ -19679,7 +19827,7 @@ ${wish}`);
         this.status.text(text || "Combat resolved.");
         this.el.addClass("gm_dice_resolved");
         clearTimeout(this._closeTimer);
-        this._closeTimer = setTimeout(() => this.close(), 1e4);
+        scheduleBubble(this, 1e4);
         this._position();
       }
       close(instant = false) {
@@ -19695,6 +19843,7 @@ ${wish}`);
         for (const index of [...this._rollTimers.keys()]) this.stopGroupRoll(index);
         if (!this.el) return;
         const el = this.el;
+        this._compact = null;
         this.el = null;
         this.groupsEl = null;
         this._groupEls = [];
@@ -19749,7 +19898,7 @@ ${wish}`);
       });
     }
     function appendRoundCards(mesEl, cards, icon) {
-      const box2 = $("<div>").addClass("gm_roll_file gm_round_file").append(roundCardsEl(cards, { icon }));
+      const box2 = $("<div>").addClass("gm_roll_file gm_round_file").append(resultGroup(roundCardsEl(cards, { icon }), roundSummary(cards)));
       const wrap = mesEl.querySelector(".gm_cards");
       if (wrap) $(wrap).append(box2);
       else $(mesEl.querySelector(".gm_anchor")).after(box2);
@@ -22357,15 +22506,9 @@ ${m.text}`).join("\n"));
     init_stateManager();
     init_debug();
     var _cache = /* @__PURE__ */ new Map();
-    var _hooks = /* @__PURE__ */ new Set();
     var _colorCache = /* @__PURE__ */ new Map();
-    var NULL_TTL = 30 * 1e3;
-    async function _fromUpload(key3) {
-      const file = stateManager.getCharacters().find((c) => String(c.name).toLowerCase() === key3)?.avatarFile;
-      if (!/^gm-[a-f0-9-]+$/.test(file)) return null;
-      const url = await getContext().call("portraitRead", { file });
-      return url ? { url, fullUrl: url, source: "upload" } : null;
-    }
+    var norm3 = (v) => String(v ?? "").normalize("NFKC").toLowerCase().trim().replace(/\s+/g, " ");
+    var library;
     function _findNameIndex(key3, names) {
       const exact = names.findIndex((n) => n === key3);
       if (exact !== -1) return exact;
@@ -22388,39 +22531,87 @@ ${m.text}`).join("\n"));
         return false;
       });
     }
-    function cardImage(key3, candidates, source) {
-      const idx = _findNameIndex(key3, candidates.map((c) => String(c.name).toLowerCase()));
-      const id = candidates[idx]?.image_id;
-      if (!id) return null;
-      const url = "/api/v1/images/" + encodeURIComponent(id);
-      return { url, fullUrl: url, source };
-    }
-    function _fromCharacter(key3) {
-      return cardImage(key3, getContext().portraits, "character");
-    }
-    function _fromPersona(key3) {
-      return cardImage(key3, getContext().personas, "persona");
-    }
-    async function resolveAvatar(name) {
-      const key3 = String(name ?? "").toLowerCase();
-      const cached = _cache.get(key3);
-      if (cached && (!cached.expires || cached.expires > Date.now())) return cached.resolution;
-      let resolution = null;
-      try {
-        resolution = await _fromUpload(key3) || await _fromCharacter(key3) || await _fromPersona(key3);
-      } catch (e) {
-        logDebug("avatar resolution failed for", name, e);
-        resolution = null;
-      }
-      _cache.set(key3, { resolution, expires: resolution ? 0 : Date.now() + NULL_TTL });
-      for (const cb of _hooks) {
-        try {
-          cb(name, resolution);
-        } catch (e) {
-          console.error("[Game Manager] avatar hook error", e);
+    function portraitCandidates(sheet, ctx, index, player) {
+      const keys = [sheet.name, ...Array.isArray(sheet.aliases) ? sheet.aliases : []].map(norm3).filter(Boolean);
+      const candidates = /* @__PURE__ */ new Map();
+      const add = (record2, source) => {
+        if (!record2) return;
+        const { id, image_id, updated_at } = record2;
+        if (id) {
+          const path = "/api/v1/" + (source === "persona" ? "personas/" : "characters/") + encodeURIComponent(id) + "/avatar";
+          const chat = source === "persona" ? "&chat_id=" + encodeURIComponent(ctx.chatId) : "";
+          const suffix = chat + "&v=" + encodeURIComponent(updated_at || image_id || "");
+          const url = path + "?size=sm" + suffix;
+          candidates.set(url, { url, fullUrl: path + "?size=lg" + suffix, source });
+        }
+        if (image_id) {
+          const url = "/api/v1/images/" + encodeURIComponent(image_id);
+          candidates.set(url, { url, fullUrl: url, source });
+        }
+      };
+      const card = ctx.characters?.[0];
+      if (keys.some((k) => k === "{{user}}" || player.map(norm3).includes(k))) add(ctx.persona, "persona");
+      if (keys.some((k) => k === "{{char}}" || k === norm3(card?.name))) add(card, "character");
+      const groups = [[index.portraits || [], "character"], [index.personas || [], "persona"]];
+      for (const key3 of keys) {
+        for (const [rows, source] of groups) {
+          for (const row of rows) if (norm3(row.name) === key3) add(row, source);
         }
       }
-      return resolution;
+      for (const [rows, source] of groups) {
+        const names = rows.map((c) => norm3(c.name));
+        for (const key3 of keys) add(rows[_findNameIndex(key3, names)], source);
+      }
+      return [...candidates.values()];
+    }
+    function loads(url) {
+      return new Promise((resolve) => {
+        const image = new Image();
+        image.onload = () => resolve(image.naturalWidth > 0);
+        image.onerror = () => resolve(false);
+        image.src = url;
+      });
+    }
+    async function lookup(sheet, ctx, players) {
+      if (/^gm-[a-f0-9-]{36}$/.test(sheet.avatarFile)) {
+        try {
+          const url = await ctx.call("portraitRead", { file: sheet.avatarFile });
+          if (url && await loads(url)) return { url, fullUrl: url, source: "upload" };
+        } catch (e) {
+          logDebug("Custom portrait unavailable", e.message);
+        }
+      }
+      const tried = /* @__PURE__ */ new Set();
+      for (const pass of [0, 1]) {
+        if (!ctx.alive()) return null;
+        if (pass && !library) library = ctx.call("portraits").catch((e) => {
+          logDebug("Portrait library unavailable", e.message);
+          library = null;
+          return {};
+        });
+        const index = pass ? await library : {};
+        for (const candidate of portraitCandidates(sheet, ctx, index, players)) {
+          if (tried.has(candidate.url)) continue;
+          tried.add(candidate.url);
+          if (await loads(candidate.url)) return candidate;
+        }
+      }
+      return null;
+    }
+    function resolveAvatar(sheet) {
+      const ctx = getContext(), players = playerNames();
+      const id = JSON.stringify([sheet.id, sheet.name, sheet.aliases, sheet.avatarFile, players, ctx.persona?.id, ctx.persona?.image_id, ctx.characters[0]?.image_id]);
+      if (!_cache.has(id)) _cache.set(id, lookup(sheet, ctx, players).catch((e) => {
+        logDebug("Portrait lookup failed", e.message);
+        _cache.delete(id);
+        return null;
+      }));
+      return _cache.get(id);
+    }
+    function clearAvatarCache() {
+      library = null;
+      _cache.clear();
+      _colorCache.clear();
     }
     async function extractDominantColor(url) {
       if (!url) return null;
@@ -22477,9 +22668,6 @@ ${m.text}`).join("\n"));
         h *= 60;
       }
       return [h, s, l];
-    }
-    function clearAvatarCache() {
-      _cache.clear();
     }
     async function uploadCharacterAvatar(file) {
       const image = await createImageBitmap(file);
@@ -23022,7 +23210,7 @@ ${m.text}`).join("\n"));
             char.name = name.val();
             this._sessionQueue();
           });
-          const summary2 = Object.keys(CONTAINER_LABELS).filter((k) => (char[k] || []).length).map((k) => `${char[k].length} ${CONTAINER_LABELS[k]}`).join(", ") || "empty sheet";
+          const summary22 = Object.keys(CONTAINER_LABELS).filter((k) => (char[k] || []).length).map((k) => `${char[k].length} ${CONTAINER_LABELS[k]}`).join(", ") || "empty sheet";
           const bondHead = char.bond?.stage || char.bond?.label || "";
           const bondNote = bondHead ? ` · Bond: ${bondHead}${char.bond.values ? ` (${char.bond.values})` : ""}` : "";
           const del = iconBtn("fa-solid fa-trash");
@@ -23036,7 +23224,7 @@ ${m.text}`).join("\n"));
               $("<div>").addClass("gm_entry_main").append(chevron, name),
               $("<div>").addClass("gm_entry_actions").append(del)
             ),
-            $("<div>").addClass("gm_entry_desc").text(summary2 + bondNote)
+            $("<div>").addClass("gm_entry_desc").text(summary22 + bondNote)
           );
           if (open) row.append(this._sheetEditor(char));
           partyList.append(row);
@@ -23643,7 +23831,7 @@ ${m.text}`).join("\n"));
       else check(Number(entry.qty) >= 1, "Out of stock.");
       return { actor, target, skill, entry, costs: skill ? costsFor(actor, entry) : [] };
     }
-    function summary(c) {
+    function summary2(c) {
       const values = (entries) => entries.map(({ name, value }) => ({ name, value }));
       return {
         name: c.name,
@@ -23662,8 +23850,8 @@ ${m.text}`).join("\n"));
     }
     async function judge({ actor, target, entry, skill }, req) {
       const action = {
-        actor: summary(actor),
-        target: summary(target),
+        actor: summary2(actor),
+        target: summary2(target),
         sameCharacter: actor === target,
         kind: req.kind,
         name: entry.name,
@@ -23742,7 +23930,7 @@ ${m.text}`).join("\n"));
         const result = req.local ? { summary: "Resolved locally.", effects: req.resource ? [{ resource: req.resource, delta: req.delta }] : [] } : await judge(plan, req);
         const current = prepareAction(stateManager.getData(), req);
         check(st.alive() && data === stateManager.getData() && current.entry === plan.entry && input2 === JSON.stringify([current.actor, current.target]), "The sheet changed during this action. Try again.");
-        const { changes, apply, clear, summary: summary2 } = validate(result, current);
+        const { changes, apply, clear, summary: summary22 } = validate(result, current);
         const { actor, target, entry, skill, costs } = current;
         const before = structuredClone(data);
         const deltas = [];
@@ -23778,7 +23966,7 @@ ${m.text}`).join("\n"));
             deltas.push(name);
           }
         }
-        return record(data, before, { actor: actor.name, target: target.name, name: entry.name, summary: summary2, changes: deltas });
+        return record(data, before, { actor: actor.name, target: target.name, name: entry.name, summary: summary22, changes: deltas });
       } finally {
         running = false;
       }
@@ -23797,15 +23985,12 @@ ${m.text}`).join("\n"));
     };
     var draft = { kind: "skill", local: false };
     var pending = "";
-    var error = "";
     function chooseAction(actor, entry, kind) {
       draft = { actorId: actor.id, kind, entryId: entry.id, local: draft.local };
-      error = "";
     }
     async function run(label, fn, refresh) {
       if (pending) return;
       pending = label;
-      error = "";
       refresh();
       try {
         await getContext().perform(fn);
@@ -23817,8 +24002,7 @@ ${m.text}`).join("\n"));
           if (below > 0) view.scrollTop += below + 12;
         });
       } catch (err) {
-        error = err.message;
-        if (getContext().alive()) gmNotify(error, "warning");
+        if (!err.reported && getContext().alive()) gmNotify(err.message, "warning");
       } finally {
         pending = "";
         if (getContext().alive()) refresh();
@@ -23829,7 +24013,6 @@ ${m.text}`).join("\n"));
       const panel = $("<div>").addClass("gm_actions").appendTo(content);
       const update = (patch) => {
         Object.assign(draft, patch);
-        error = "";
         refresh();
       };
       const actors = data.characters;
@@ -23900,7 +24083,7 @@ ${m.text}`).join("\n"));
           } catch (e) {
             reason = e.message;
           }
-          if (reason || error) top.append(help(reason || error).addClass("gm_act_error"));
+          if (reason) top.append(help(reason).addClass("gm_act_error"));
           const submit = button(pending || (skill ? "Use skill" : "Use item"), skill ? "bolt" : "box-open", "gm_act_use").addClass("gm_act_primary").prop("disabled", !!reason || !!pending).on("click", () => {
             const req = { ...draft, resource: resource.val(), delta: Number(delta.val()) };
             run("Resolving…", () => useAction(req), refresh);
@@ -23928,27 +24111,48 @@ ${m.text}`).join("\n"));
       panel.append(log);
       if (pending) panel.find("input,button,select").prop("disabled", true);
     }
+    var showEncounters;
     function renderEncounters(content, refresh) {
       const cfg = automation();
       const card = box().addClass("gm_encounters");
       const roll = button(pending || "Random enemy", "dice", "gm_enemy_roll").addClass("gm_act_primary").prop("disabled", !encounterAvailable() || !!pending).on("click", () => run("Generating…", () => rollEnemy(), refresh));
-      const toggle = $('<input id="gm_auto_enemy" type="checkbox">').prop("checked", cfg.encounters).on("change", () => configureAutomation({ encounters: toggle.prop("checked") }));
+      const settings6 = $("<div>").attr("id", "gm_encounter_options");
+      const status = help("");
+      const chevron = $("<i>").addClass("fa-solid");
+      const heading = $('<button type="button" aria-controls="gm_encounter_options">').addClass("gm_encounter_toggle").append(chevron, $("<b>").text("Encounters"), status);
+      const display = () => {
+        const open = showEncounters ?? !window.matchMedia("(max-width:768px),(pointer:coarse) and (max-width:1100px)").matches;
+        settings6.prop("hidden", !open);
+        heading.attr("aria-expanded", String(open));
+        chevron.toggleClass("fa-chevron-down", open).toggleClass("fa-chevron-right", !open);
+        const opts = automation();
+        status.text(stateManager.getEnemies().length + "/" + opts.limit + " active · " + (opts.encounters ? opts.chance + "% auto" : "Auto off"));
+      };
+      heading.on("click", () => {
+        showEncounters = settings6.prop("hidden");
+        display();
+      });
+      const toggle = $('<input id="gm_auto_enemy" type="checkbox">').prop("checked", cfg.encounters).on("change", () => {
+        configureAutomation({ encounters: toggle.prop("checked") });
+        display();
+      });
       const number = (key3, max) => {
         const input2 = $('<input type="number" min="1" step="1">').attr({ id: "gm_enemy_" + key3, max }).val(cfg[key3]);
         return input2.on("change", () => {
           configureAutomation({ [key3]: Number(input2.val()) });
           input2.val(automation()[key3]);
+          display();
           roll.prop("disabled", !encounterAvailable() || !!pending);
         });
       };
       const theme = $('<input maxlength="200" id="gm_enemy_theme" placeholder="Optional theme, e.g. forest spirits">').val(cfg.theme).on("input", () => configureAutomation({ theme: theme.val() }));
-      card.append(
-        line($("<b>").text("Random encounters"), help(stateManager.getEnemies().length + " active")),
+      settings6.append(
         theme,
         line(field("Chance per turn (%)", number("chance", 100)), field("Active enemy limit", number("limit", 12))),
-        $("<label>").addClass("gm_act_check").append(toggle, " Roll automatically after tracked turns"),
-        roll
+        $("<label>").addClass("gm_act_check").append(toggle, " Roll automatically after tracked turns")
       );
+      display();
+      card.append(heading, roll, settings6);
       content.append(card);
     }
     init_stateManager();
@@ -24284,6 +24488,9 @@ ${m.text}`).join("\n"));
         this._scrollActiveTabIntoView($("#gm_tab_bar"));
       }
       open(persist2 = true) {
+        clearAvatarCache();
+        clearTimeout(this._closeTimer);
+        this.root.off("animationend.gmpanel");
         this.root.removeClass("gm_panel_out").removeClass("gm_panel_in");
         void this.root[0].offsetWidth;
         this.root.addClass("gm_panel_in").show();
@@ -24304,7 +24511,7 @@ ${m.text}`).join("\n"));
           this.root.removeClass("gm_panel_out").hide();
         };
         this.root.off("animationend.gmpanel").one("animationend.gmpanel", finish);
-        setTimeout(finish, 350);
+        this._closeTimer = setTimeout(finish, 350);
         const win = this._window;
         win.open = false;
         saveSettingsDebounced();
@@ -24441,6 +24648,8 @@ ${m.text}`).join("\n"));
           btn.on("click", () => {
             this.activeTab = tab.id;
             this.render();
+            $("#gm_tab_content").scrollTop(0);
+            this._scrollActiveTabIntoView(bar);
           });
           bar.append(btn);
         }
@@ -24458,7 +24667,10 @@ ${m.text}`).join("\n"));
       }
       _renderContent() {
         const content = $("#gm_tab_content").empty();
-        this.root.find(".gm_window_backdrop").removeClass("gm_has_pic");
+        const view = [this.activeTab, this.selectedEnemyId, this.selectedCharacterId].join("/");
+        if (view !== this._lastView) content.scrollTop(0);
+        this._lastView = view;
+        this.root.find(".gm_window_backdrop").removeClass("gm_has_pic").css("--gm-backdrop", "");
         const edit = this.editMode;
         switch (this.activeTab) {
           case "actions":
@@ -24489,36 +24701,35 @@ ${m.text}`).join("\n"));
         }
       }
       // ---------- Party tab: character list (home) ----------
-      // Avatar with layered fallbacks: icon placeholder until resolved, icon
-      // again if the resolved picture fails to load. Never leaves a broken <img>.
-      // Picture comes from util/avatars.js: uploaded file, ST character or
-      // persona of the same name (see resolveAvatar for the chain).
-      _buildAvatar(name, large = false, onResolved = null) {
+      _buildAvatar(sheet, large = false, onResolved = null, enemy = false) {
         const wrap = $("<div>").addClass("gm_avatar").toggleClass("gm_avatar_lg", large);
-        const icon = $("<i>").addClass("fa-solid fa-user");
+        const icon = $("<i>").addClass(enemy ? "fa-solid fa-skull" : "fa-solid fa-user");
         const img = $("<img>").attr("alt", "").hide();
         img.on("error", () => {
           img.hide().removeAttr("src");
           icon.show();
         });
         wrap.append(icon, img);
-        resolveAvatar(name).then((res) => {
-          if (res?.url && img.length) {
-            img.attr("src", res.url).show();
-            icon.hide();
-          }
-          onResolved?.(res ?? null);
+        resolveAvatar(sheet).then((res) => {
+          if (!wrap[0]?.isConnected || !res?.url) return;
+          img.attr("src", res.url).show();
+          icon.hide();
+          onResolved?.(res);
         }).catch(() => {
-          onResolved?.(null);
         });
         return wrap;
       }
-      // Edit-mode overlay for the sheet avatar: camera uploads a user-chosen
-      // picture (stored full-quality on the ST server, its file URL on the
-      // character); xmark removes it (only shown when one was uploaded).
+      _sheetPortrait(header2, sheet, edit, enemy = false) {
+        const avatar = this._buildAvatar(sheet, true, (res) => {
+          const backdrop = this.root.find(".gm_window_backdrop");
+          backdrop.css("--gm-backdrop", `url("${res.fullUrl}"), url("${res.url}")`).addClass("gm_has_pic");
+        }, enemy);
+        header2.append(avatar);
+        if (edit) header2.append(this._avatarEditButtons(sheet));
+      }
       _avatarEditButtons(char) {
-        const btns = $("<div>").addClass("gm_avatar_actions");
-        const upload = $("<div>").addClass("gm_avatar_btn").attr("title", "Upload picture").append($("<i>").addClass("fa-solid fa-camera"));
+        const btns = $("<div>").addClass("gm_edit_portrait");
+        const upload = $('<button type="button">').addClass("gm_avatar_btn").attr({ title: "Upload picture", "aria-label": "Upload picture" }).append($("<i>").addClass("fa-solid fa-camera"));
         const fileInput = $("<input>").attr({ type: "file", accept: "image/*" }).hide();
         upload.on("click", () => fileInput.trigger("click"));
         fileInput.on("change", async () => {
@@ -24536,7 +24747,7 @@ ${m.text}`).join("\n"));
         });
         btns.append(upload, fileInput);
         if (char.avatarFile) {
-          const remove = $("<div>").addClass("gm_avatar_btn").attr("title", "Remove picture").append($("<i>").addClass("fa-solid fa-xmark"));
+          const remove = $('<button type="button">').addClass("gm_avatar_btn").attr({ title: "Remove picture", "aria-label": "Remove picture" }).append($("<i>").addClass("fa-solid fa-xmark"));
           remove.on("click", async () => {
             const file = char.avatarFile;
             clearAvatarCache();
@@ -24621,9 +24832,9 @@ ${m.text}`).join("\n"));
           if (stateMode) row.addClass(stateMode.row);
           const top = $("<div>").addClass("gm_entry_top");
           const nameWrap = $("<div>").addClass("gm_entry_main");
-          nameWrap.append(this._buildAvatar(c.name, false, async (res) => {
+          nameWrap.append(this._buildAvatar(c, false, async (res) => {
             if (!res?.url || !row.length) return;
-            row.css("--gm-row-img", `url("${res.url}")`);
+            row.css("--gm-row-img", `url("${res.fullUrl}"), url("${res.url}")`);
             const color = await extractDominantColor(res.url);
             if (color) {
               row.find(".gm_entry_name").css({
@@ -24912,7 +25123,7 @@ ${m.text}`).join("\n"));
         const row = $("<div>").addClass("gm_entry_row gm_party_row");
         const top = $("<div>").addClass("gm_entry_top");
         const nameWrap = $("<div>").addClass("gm_entry_main");
-        nameWrap.append($("<i>").addClass("fa-solid fa-skull").css({ marginRight: "6px", opacity: 0.85 }));
+        nameWrap.append(this._buildAvatar(e, false, (res) => row.css("--gm-row-img", `url("${res.fullUrl}"), url("${res.url}")`), true));
         nameWrap.append($("<span>").addClass("gm_entry_name").text(e.name));
         top.append(nameWrap);
         if (edit) {
@@ -25124,7 +25335,7 @@ ${m.text}`).join("\n"));
       // ---------- Enemies tab: enemy sheet (with its own sub-tabs) ----------
       _renderEnemySheet(content, enemy, edit) {
         const header2 = $("<div>").addClass("gm_sheet_header");
-        header2.append($("<i>").addClass("fa-solid fa-skull").css({ fontSize: "1.4em", opacity: 0.85 }));
+        this._sheetPortrait(header2, enemy, edit, true);
         header2.append($("<b>").addClass("gm_sheet_name").text(enemy.name));
         if (progression.isEnabled()) header2.append(this._progBadges(enemy));
         content.append(header2);
@@ -25205,17 +25416,8 @@ ${m.text}`).join("\n"));
       }
       // ---------- Party tab: character sheet (with its own sub-tabs) ----------
       _renderCharacterSheet(content, char, edit) {
-        const backdrop = this.root.find(".gm_window_backdrop");
-        resolveAvatar(char.name).then((res) => {
-          if (res?.fullUrl && backdrop.length) {
-            backdrop.css("--gm-backdrop", `url("${res.fullUrl}")`).addClass("gm_has_pic");
-          }
-        }).catch(() => {
-        });
         const header2 = $("<div>").addClass("gm_sheet_header");
-        const avatar = this._buildAvatar(char.name, true);
-        if (edit) avatar.addClass("gm_avatar_editable").append(this._avatarEditButtons(char));
-        header2.append(avatar);
+        this._sheetPortrait(header2, char, edit);
         header2.append($("<b>").addClass("gm_sheet_name").text(char.name));
         if (char.aliases?.length) {
           header2.append($("<span>").addClass("gm_sheet_aka").attr("title", "Also known as").text(`aka ${char.aliases.join(", ")}`));
@@ -26758,7 +26960,7 @@ ${lines.join("\n")}
       const id = Number(mesEl.getAttribute("mesid"));
       const record2 = getContext()?.chat?.[id - 1]?.gm_contest;
       if (!record2?.cards) return;
-      const box2 = $("<div>").addClass("gm_quick_reply").append(roundCardsEl(record2.cards, { icon: record2.icon || "" }));
+      const box2 = $("<div>").addClass("gm_quick_reply").append(resultGroup(roundCardsEl(record2.cards, { icon: record2.icon || "" }), roundSummary(record2.cards)));
       if (record2.over) box2.append($("<div>").addClass("gm_quick_over").text("The fight is over."));
       $(mesEl.querySelector(".gm_anchor")).after(box2);
     }
@@ -26893,10 +27095,10 @@ ${deep}
         captureSnapshot(mesId);
         resource.qty = remaining;
         stateManager.emitChange("transaction");
-        const report2 = `<transaction resource="${escAttr(resource.name)}" current="${current}" transaction="${remaining - current}" remaining="${remaining}">${escAttr(comparison)}</transaction>`;
-        queueHigh(report2);
+        const report = `<transaction resource="${escAttr(resource.name)}" current="${current}" transaction="${remaining - current}" remaining="${remaining}">${escAttr(comparison)}</transaction>`;
+        queueHigh(report);
         if (_txLines.mesId !== mesId || Date.now() - _txLines.ts > 12e4) _txLines = { mesId, lines: [], ts: Date.now() };
-        _txLines.lines.push(report2);
+        _txLines.lines.push(report);
         if (mesId !== null && mesId !== void 0) storeMessageData(mesId, "gm_tx", [..._txLines.lines]);
         statusBubble.result(`${resource.name}: ${net >= 0 ? "-" : "+"}${Math.abs(net)} → ${remaining}${comparison ? ` · ${comparison}` : ""}`);
         logDebug(`transactions: ${resource.name} ${current} -> ${remaining} (${comparison})`);
@@ -33322,8 +33524,8 @@ body > #gm_spawn_chip {
 #gm_settings_block .inline-drawer-content { padding-bottom: 6px }
 #gm_settings_block hr { height:1px; border:none; background:var(--gm-line); margin:10px 0 }
 #gm_settings_block select { max-width:100% }
-#gm_notices { position: fixed; z-index: 110000; inset: 12px 12px auto auto; width: min(92vw, 360px); pointer-events:none }
-.gm_notice { background:#312e42; color:#f4f1ff; border:1px solid #77689a; border-radius:10px; margin-bottom:6px; padding:11px 14px; box-shadow:0 5px 12px #0004 }
+
+
 .gm_notice.gm_error { border-color:#d16c74 }
 .gm_message { width:100%; min-width:0; text-align:left; color:var(--lumiverse-text, #e4e0f3) }
 /* Keep text in the transcript for later narration. Hide it only while
@@ -33451,7 +33653,15 @@ body > #gm_spawn_chip {
     padding:12px; border:1px solid #ffffff20; border-radius:10px; background:#141723a8;
     font-size:13px; color:#edeef8; overflow-wrap:anywhere;
 }
-#gm_host .gm_encounters { margin-bottom:12px }
+#gm_host .gm_encounters { margin-bottom:10px; grid-template-columns:minmax(0,1fr) auto; align-items:center; padding:8px 10px }
+#gm_host .gm_encounters .gm_encounter_toggle {
+    display:grid; grid-template-columns:auto 1fr; gap:0 8px; align-items:center; text-align:left;
+    color:inherit; font:inherit; background:none; cursor:pointer; min-height:40px; border:0; padding:0;
+}
+#gm_host .gm_encounter_toggle i { grid-row:1/3; font-size:11px; width:11px; color:#c9c9d8 }
+#gm_host #gm_enemy_roll { width:auto; font-size:12px; padding:6px 9px }
+#gm_host #gm_encounter_options:not([hidden]) { grid-column:1/-1; display:grid; min-width:0; gap:9px; padding:3px 0 }
+#gm_host #gm_encounter_options[hidden] { display:none }
 #gm_host .gm_act_row { justify-content:space-between; gap:8px; flex-wrap:wrap }
 #gm_host .gm_act_row b { flex:1; font-size:14px }
 #gm_host .gm_act_field { flex:1; min-width:98px; display:grid; gap:4px; color:#ced1dd; font-size:12px }
@@ -33490,23 +33700,286 @@ body > #gm_spawn_chip {
 }
 #gm_host .gm_stree_header { flex:none; max-height:42dvh; overflow:auto }
 #gm_host .gm_stree_footer { max-height:36dvh; overflow:auto; flex:none }
+
+/* A single notice with an optional, scrollable detail pane. */
+#gm_notices {
+    position:fixed; z-index:110000; right:max(10px,env(safe-area-inset-right,0px));
+    top:calc(var(--gm-vtop,0px) + 8px + env(safe-area-inset-top,0px));
+    width:min(368px,calc(100vw - 20px)); font:13px/1.4 system-ui,sans-serif; pointer-events:none;
+}
+#gm_notices .gm_notice {
+    display:grid; grid-template-columns:minmax(0,1fr) 36px; align-items:center;
+    background:#21232e; border:1px solid #52576a; border-inline-start:3px solid #9989e8;
+    border-radius:10px; box-shadow:0 4px 15px #0005; pointer-events:auto; color:#f4f1ff; padding:0;
+}
+#gm_notices :is(.gm_error,.gm_warning) { border-inline-start-color:#ff8477 }
+#gm_notices .gm_success { border-inline-start-color:#63cfa2 }
+#gm_notices button,#gm_host .gm_peek_row button {
+    appearance:none; background:none; color:inherit; margin:0; border:0; font:inherit;
+    min-width:0; min-height:36px; padding:0 10px; cursor:pointer; display:flex; align-items:center; gap:8px;
+}
+#gm_notices .gm_notice_toggle::after { content:"⌄"; margin-left:auto; color:#ccd0da }
+#gm_notices [aria-expanded="true"]::after { transform:rotate(180deg) }
+#gm_notices .gm_notice_toggle span:first-child,#gm_host .gm_peek_text { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; text-align:left }
+#gm_notices .gm_notice_close,#gm_host .gm_peek_close { font-size:19px!important; justify-content:center; width:36px; opacity:.82 }
+#gm_notices .gm_notice_details {
+    grid-column:1/-1; white-space:pre-wrap; overflow-wrap:anywhere; max-height:min(210px,calc(var(--gm-vh,100vh) * .28));
+    overflow:auto; overscroll-behavior:contain; color:#d1d4e2; font-size:12px;
+}
+#gm_notices .gm_notice_details > div { border-top:1px solid #ffffff20; padding:9px 11px }
+#gm_host .gm_peek_row, .gm_message .gm_result_label { display:none }
+.gm_message .gm_round_file { display:block }
+#gm_host .gm_edit_portrait { display:flex; gap:4px; align-items:center }
+#gm_host .gm_edit_portrait button { width:34px; height:34px; padding:0; color:#edeffa; border:1px solid #ffffff20; border-radius:9px; background:#111420a8 }
+#gm_host .gm_edit_portrait i { font-size:14px }
+#gm_host .gm_sheet_header { flex-wrap:wrap; gap:8px }
+#gm_host .gm_sheet_name { min-width:0; overflow-wrap:anywhere; flex:1 1 6em }
+#gm_host .gm_edit_portrait { order:3 }
+#gm_host .gm_avatar { flex-shrink:0 }
+#gm_host .gm_avatar img { object-position:center 24% }
+#gm_host :is(.gm_act_error,.gm_act_record) { overflow-wrap:anywhere }
+#gm_models .gm_models_info { overflow-wrap:anywhere; max-height:18vh; overflow:auto; flex:none }
+#gm_models .gm_models_info.gm_model_alert { color:#ffb1a8 }
+
+@media(max-width:768px),(pointer:coarse) and (max-width:1100px) {
+    #gm_host :is(#gm_dice_bubble,#gm_combat_bubble,#gm_status_bubble) {
+        box-sizing:border-box; width:min(348px,calc(100vw - 24px)); min-width:0;
+        left:max(12px,calc(50vw - 174px))!important; max-width:calc(100vw - 24px);
+        max-height:min(280px,calc(var(--gm-vh,100vh) * .34));
+        overflow:auto; overscroll-behavior:contain; padding:0; border-radius:11px;
+        background:#1e202b; border:1px solid #41475a; pointer-events:auto;
+    }
+    #gm_host .gm_peek_row { display:flex; align-items:center; position:sticky; top:0; z-index:3; background:#1e202b; border-radius:10px }
+    #gm_host .gm_peek_row .gm_peek { flex:1; font-size:12px; font-weight:600 }
+    #gm_host .gm_peek_row i:first-child { color:#ff9381 }
+    #gm_host .gm_peek_row i:last-child { opacity:.75; margin-left:auto }
+    #gm_host :is(#gm_dice_bubble,#gm_combat_bubble,#gm_status_bubble):not(.gm_peek_open) > :not(.gm_peek_row) { display:none }
+    #gm_host .gm_peek_open > :not(.gm_peek_row) { margin:5px 10px 10px; overflow-wrap:anywhere; max-width:calc(100% - 20px) }
+    #gm_host .gm_peek_open .gm_dice_status { white-space:normal; overflow:visible; overflow-wrap:anywhere }
+    #gm_host .gm_peek_dismissed:not(:has(.gm_ask)) { display:none!important }
+    #gm_host #gm_combat_bubble:has(.gm_ask) { max-height:calc(var(--gm-vh,100vh) * .46) }
+    #gm_host #gm_combat_bubble:has(.gm_ask) > :not(.gm_combat_groups),
+    #gm_host #gm_combat_bubble:has(.gm_ask) .gm_combat_groups > :not(.gm_ask) { display:none }
+    #gm_host #gm_combat_bubble:has(.gm_ask) > .gm_combat_groups { display:block; padding:6px; margin:0; max-width:100% }
+    #gm_host:has(:is(#gm_dice_bubble,#gm_combat_bubble):not(.gm_peek_dismissed)) #gm_status_bubble,
+    #gm_host:has(:is(#gm_status_bubble,#gm_dice_bubble,#gm_combat_bubble):not(.gm_peek_dismissed)) :is(#gm_hotbar,#gm_hotbar_panel),
+    #gm_host:has(#gm_floating_window:not([style*="display: none"])) :is(#gm_hotbar,#gm_hotbar_panel,#gm_dice_bubble,#gm_status_bubble,#gm_combat_bubble:not(:has(.gm_ask))) { visibility:hidden }
+    .gm_message .gm_result_group { min-width:0; max-width:100% }
+    .gm_message .gm_result_label {
+        padding:6px 8px; color:inherit; background:#ffffff08; border-radius:6px; border:0;
+        display:flex; align-items:center; gap:8px; width:100%; min-height:34px; text-align:left;
+        font:600 12px/1.3 system-ui,sans-serif; cursor:pointer;
+    }
+    .gm_message .gm_result_label i { color:#ff9381 }
+    .gm_message .gm_result_label span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+    .gm_message .gm_result_label::after { content:"⌄"; margin-left:auto }
+    .gm_message .gm_result_label[aria-expanded=true]::after { transform:rotate(180deg) }
+    .gm_message .gm_result_label[aria-expanded=false] + .gm_result_rows { display:none }
+    .gm_message .gm_result_rows { max-height:30vh; overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere }
+    .gm_message .gm_round_file { margin:2px 0; padding:0; border:0 }
+    .gm_message .gm_roll_file:not(.gm_round_file) {
+        grid-template-columns:16px minmax(0,1fr) auto 12px; width:100%; max-width:100%; min-width:0;
+        gap:5px; padding:4px 7px; cursor:pointer; min-height:32px; font-size:12px;
+    }
+    .gm_message .gm_roll_file .mes_file_icon { grid-area:1/1 }
+    .gm_message .gm_roll_file .mes_file_name { grid-area:1/2 }
+    .gm_message .gm_roll_file .mes_file_size { grid-area:1/3; max-width:36vw }
+    .gm_message .gm_roll_file:not(.gm_roll_open) :is(.mes_file_name,.mes_file_size) { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+    .gm_message .gm_roll_file:not(.gm_round_file)::after { content:"⌄"; grid-area:1/4 }
+    .gm_message .gm_roll_open:not(.gm_round_file)::after { transform:rotate(180deg) }
+    .gm_message .gm_roll_file:not(.gm_roll_open) .gm_roll_file_outcome { display:none }
+    .gm_message .gm_roll_open .gm_roll_file_outcome { grid-area:2/1/auto/-1; max-height:20vh; overflow:auto; overflow-wrap:anywhere }
+}
+
+/* Keep navigation, controls and scroll regions within the visible WebView. */
+@media(max-width:768px),(pointer:coarse) and (max-width:1100px) {
+    #gm_host #gm_floating_window {
+        top:var(--gm-vtop,0px)!important; left:0!important; width:100vw!important; max-width:100vw!important;
+        height:var(--gm-vh,100dvh)!important; max-height:var(--gm-vh,100dvh)!important; min-height:0;
+        padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);
+        margin:0!important; overflow:hidden; resize:none; border-radius:0; border:0;
+    }
+    #gm_host #gm_window_header { padding:3px 7px; flex-wrap:nowrap; gap:2px; cursor:default; border-radius:0 }
+    #gm_host #gm_window_left,#gm_host #gm_window_actions { min-width:0; gap:1px }
+    #gm_host #gm_window_left { flex:1 }
+    #gm_host #gm_window_actions { flex:none }
+    #gm_host #gm_window_title { font-size:11px; letter-spacing:.03em; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; min-width:0 }
+    #gm_host #gm_agent_busy span { display:none }
+    #gm_host #gm_window_header .gm_window_btn { display:grid; min-width:34px; min-height:36px; width:34px; padding:0; flex:none; place-items:center; align-items:center; justify-content:center }
+    #gm_host #gm_window_body { min-width:0; padding:4px 10px 2px; gap:4px }
+    #gm_host #gm_tab_content { overscroll-behavior:contain; padding:2px 0 8px; min-width:0; overflow-y:auto; overflow-x:hidden; scrollbar-width:thin }
+    #gm_host .gm_tab_bar { gap:3px; overscroll-behavior-inline:contain; scrollbar-width:none; scroll-padding-inline:8px }
+    #gm_host .gm_tab_bar::-webkit-scrollbar { display:none }
+    #gm_host .gm_tab { font-size:12px; gap:5px; padding:9px 10px; flex:none; margin:0 }
+    #gm_host .gm_tab:not(.active) { opacity:.76 }
+    #gm_host #gm_controls { padding:3px 1px; min-height:36px }
+    #gm_host .gm_section_header { gap:5px; margin:6px 0 }
+    #gm_host .gm_section_header .gm_section_hint { display:none }
+    #gm_host .gm_section_header .gm_small_btn,#gm_host .gm_section_header .gm_add_btn { display:inline-flex; align-items:center; gap:5px; font-size:12px; min-height:34px; padding:5px 8px }
+    #gm_host .gm_entry_top { flex-wrap:wrap; gap:5px 8px }
+    #gm_host .gm_entry_top > .gm_entry_main { min-width:min(120px,100%); flex:1 1 130px; flex-wrap:wrap }
+    #gm_host .gm_party_row .gm_entry_top > .gm_entry_main { flex-wrap:nowrap; flex:1 1 135px }
+    #gm_host .gm_entry_top > .gm_entry_actions { margin-left:auto; flex-wrap:wrap; justify-content:flex-end }
+    #gm_host .gm_party_summary { max-width:100%; flex:0 1 auto; align-items:center; gap:4px; justify-content:flex-start }
+    #gm_host .gm_party_chip { white-space:normal; overflow-wrap:anywhere; padding:2px 7px; max-width:100% }
+    #gm_host .gm_party_row { padding:9px 8px }
+    #gm_host .gm_party_row .gm_entry_top:has(> .gm_entry_actions) {
+        display:grid; grid-template-columns:42px minmax(0,1fr) auto; gap:3px 7px;
+    }
+    #gm_host .gm_party_row .gm_entry_top:has(> .gm_entry_actions) .gm_entry_main { display:contents }
+    #gm_host .gm_party_row .gm_entry_top:has(> .gm_entry_actions) .gm_avatar { grid-area:1/1/3; align-self:center }
+    #gm_host .gm_party_row .gm_entry_top > .gm_entry_actions { grid-area:1/3/3; align-self:center }
+    #gm_host .gm_party_row .gm_avatar { width:42px; height:42px; flex-basis:42px }
+    #gm_host .gm_party_row .gm_entry_name { font-size:14px }
+    #gm_host .gm_sheet_header { gap:6px; margin:2px 0 7px; padding:3px 0 }
+    #gm_host .gm_sheet_top { flex-wrap:wrap; gap:4px; margin:4px 0 }
+    #gm_host .gm_back_btn { padding:5px 8px; font-size:12px; min-height:33px; gap:4px }
+    #gm_host .gm_res_row { flex-wrap:wrap; gap:4px 8px; padding:0 }
+    #gm_host .gm_res_name { flex:0 1 auto; max-width:47%; white-space:normal; overflow-wrap:anywhere }
+    #gm_host .gm_res_track { flex:1 1 42px; min-width:36px; height:9px }
+    #gm_host .gm_res_text { flex:0 1 auto; overflow-wrap:anywhere; max-width:56% }
+    #gm_host .gm_res_row .gm_entry_actions { justify-content:flex-end; margin-left:auto; gap:4px }
+    #gm_host .gm_res_row:has(.gm_entry_actions) .gm_res_track { flex-basis:35% }
+    #gm_host .gm_icon_btn { display:inline-flex; min-width:32px; padding:6px; align-items:center; justify-content:center }
+    #gm_host .gm_sheet_aka,#gm_host .gm_entry_meta,#gm_host .gm_section_hint,#gm_host .gm_entry_desc { overflow-wrap:anywhere; min-width:0; max-width:100% }
+    #gm_host #gm_warning_strip { max-height:12vh; overflow:auto; flex-shrink:1 }
+    #gm_host #gm_warning_strip:empty { display:none }
+    #gm_host #gm_settings_shell {
+        top:calc(var(--gm-vtop,0px) + var(--gm-vh,100dvh) / 2);
+        max-height:calc(var(--gm-vh,100dvh) - 16px); padding:12px; width:min(96vw,500px);
+    }
+    #gm_host :is(.gm_modal_overlay,#gm_creator_overlay,#gm_wizard_overlay,.gm_stree_overlay,.gm_confirm_overlay) {
+        top:var(--gm-vtop,0px); height:var(--gm-vh,100dvh); padding:8px; box-sizing:border-box;
+        align-items:center; overscroll-behavior:contain;
+    }
+    #gm_host :is(.gm_modal,.gm_wizard_modal,.gm_stree) { max-height:calc(var(--gm-vh,100dvh) - 16px); max-width:100%; min-width:0; width:min(100%,720px) }
+    #gm_host :is(.gm_modal,.gm_wizard_modal) { height:auto; padding:12px; overflow:auto; overscroll-behavior:contain }
+    #gm_host :is(.gm_wizard_actions,.gm_modal_actions,.gm_sheet_top,.gm_wizard_head) { flex-wrap:wrap }
+    #gm_host .gm_wizard_head { gap:6px }
+    #gm_host :is(.gm_modal_textarea,.gm_wizard_scenario) { max-height:28vh; min-height:4em }
+    #gm_host .gm_field_inline { flex-wrap:wrap; min-width:0 }
+    #gm_host .gm_field_inline > * { min-width:0; overflow-wrap:anywhere; max-width:100% }
+    #gm_host .gm_stree { padding:6px }
+    #gm_host .gm_stree_footer { padding:7px 8px; max-height:calc(var(--gm-vh,100vh) * .36) }
+    #gm_host .gm_stree_detail { gap:5px; padding:7px 9px; min-height:0 }
+    #gm_host #gm_hotbar_panel { max-height:min(42vh,calc(var(--gm-vh,100vh) * .42)); overflow:auto; overscroll-behavior:contain }
+    #gm_models { top:calc(var(--gm-vtop,0px) + 6px); bottom:auto; width:min(96vw,748px); height:calc(var(--gm-vh,100dvh) - 12px); max-height:calc(var(--gm-vh,100dvh) - 12px) }
+    #gm_models header { padding:8px 13px 0 }
+    #gm_models header small,#gm_models > p { display:none }
+    #gm_models h2 { font-size:17px }
+    #gm_models .gm_model_search { padding:7px 11px; gap:6px }
+    #gm_models .gm_model_search input { font-size:14px }
+    #gm_models .gm_model_search button { padding:7px; font-size:12px }
+    #gm_models nav { flex-wrap:nowrap; overflow:auto; scrollbar-width:thin; flex:none; padding:0 6px }
+    #gm_models nav button { flex:none; white-space:nowrap; padding:9px 8px }
+    #gm_models .gm_model_row { padding-block:10px }
+    #gm_models .gm_models_info { padding:7px 12px; font-size:11px }
+    #gm_models footer { padding:7px 12px; gap:6px; flex:none }
+    #gm_models footer button { padding:7px 9px }
+    #gm_models footer span { font-size:11px; min-width:0 }
+}
+#gm_models.gm_short .gm_models_info:not(.gm_model_alert) { display:none }
+#gm_models.gm_short header { display:none }
+#gm_models.gm_short .gm_model_search,#gm_models.gm_short footer { padding-block:4px }
+#gm_host.gm_short :is(#gm_window_body,.gm_stree_header,.gm_stree_footer) { padding-block:2px; gap:3px }
+#gm_host.gm_short #gm_window_header { padding-block:0 }
+#gm_host.gm_short .gm_tab { padding-block:6px }
+#gm_host.gm_short .gm_stree_header { max-height:31%; overflow:auto }
+#gm_host.gm_short .gm_stree_tools { flex-wrap:nowrap; overflow-x:auto; min-height:34px }
+#gm_host.gm_short .gm_stree_tools > div { flex:none }
+#gm_host.gm_short .gm_stree_detail { flex-direction:row; align-items:center }
+#gm_host.gm_short .gm_stree_detail_info { min-width:0; overflow-wrap:anywhere }
+#gm_host.gm_short .gm_stree_detail_action { flex:none; width:auto }
+@media(max-width:349px) {
+    #gm_host #gm_window_title { font-size:10px; letter-spacing:0 }
+    #gm_host #gm_window_title i { display:none }
+    #gm_host #gm_window_header .gm_window_btn { width:32px; min-width:32px }
+    #gm_host .gm_stree_tools .gm_small_btn { font-size:11px; padding:4px; min-width:0 }
+}
 `;
 
+// ui/feedback.js
+function summary(text) {
+  const value = String(text).trim().replace(/\s+/g, " ");
+  if (/\b429\b|rate limit|too many requests/i.test(value)) return "Rate limit reached. Try again later.";
+  if (/\b401\b|unauthorized|invalid api key/i.test(value)) return "Check the saved connection’s credentials.";
+  if (/\b403\b|forbidden|access denied/i.test(value)) return "The provider denied access.";
+  if (/\brefus(ed|al)\b|content[_ ]filter|safety block/i.test(value)) return "The model declined this request.";
+  if (/timeout|timed out/i.test(value)) return "The request timed out.";
+  if (/\b50[0234]\b|service unavailable/i.test(value)) return "The model service is unavailable.";
+  if (/ECONN|network error|failed to fetch/i.test(value)) return "Couldn’t reach the model service.";
+  return value.length > 110 ? value.slice(0, 107) + "…" : value;
+}
+function makeToasts(root) {
+  const card = document.createElement("div");
+  const toggle = document.createElement("button");
+  const close = document.createElement("button");
+  const body = document.createElement("div");
+  const count = document.createElement("span");
+  const title = document.createElement("span");
+  title.setAttribute("role", "status");
+  card.className = "gm_notice";
+  toggle.type = close.type = "button";
+  toggle.className = "gm_notice_toggle";
+  toggle.setAttribute("aria-label", "Show notification details");
+  close.className = "gm_notice_close";
+  close.setAttribute("aria-label", "Dismiss notifications");
+  close.textContent = "×";
+  body.className = "gm_notice_details";
+  toggle.append(title, count);
+  card.append(toggle, close, body);
+  let timer, entries = [], total = 0;
+  const expand = (open) => {
+    body.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.setAttribute("aria-label", open ? "Hide notification details" : "Show notification details");
+  };
+  const clear = () => {
+    clearTimeout(timer);
+    entries = [];
+    total = 0;
+    expand(false);
+    card.remove();
+    body.replaceChildren();
+  };
+  const schedule = () => {
+    clearTimeout(timer);
+    if (body.hidden) timer = setTimeout(clear, entries.some((e) => e.level === "error") ? 8e3 : 3800);
+  };
+  expand(false);
+  close.onclick = clear;
+  toggle.onclick = () => {
+    expand(body.hidden);
+    schedule();
+  };
+  return {
+    clear,
+    notify(message, level = "info") {
+      const text = String(message || "").trim().slice(0, 6e3).replace(/(Bearer\s+|\b(?:api[_-]?key|token)=)[^\s&"]+/gi, "$1[redacted]");
+      if (!text) return;
+      if (level === "error" && body.hidden && !entries.some((e) => e.level === "error")) clear();
+      const last = entries.find((e) => e.text === text);
+      if (!last) {
+        entries.unshift({ text, level });
+        entries.length = Math.min(8, entries.length);
+      } else if (level === "error") last.level = "error";
+      total++;
+      const primary = entries.find((e) => e.level === "error") || entries[0];
+      card.className = "gm_notice gm_" + primary.level;
+      title.textContent = summary(primary.text);
+      count.textContent = total > 1 ? "×" + total : "";
+      body.replaceChildren(...entries.map((e) => {
+        const row = document.createElement("div");
+        row.textContent = e.text;
+        return row;
+      }));
+      if (!card.isConnected) root.append(card);
+      schedule();
+    }
+  };
+}
+
 // frontend.js
-function toast(message, level = "info") {
-  const entry = document.createElement("div");
-  entry.className = "gm_notice gm_" + level;
-  entry.role = "status";
-  entry.textContent = String(message);
-  const notices = document.getElementById("gm_notices");
-  if (notices?.lastChild?.textContent === entry.textContent) notices.lastChild.remove();
-  notices?.append(entry);
-  setTimeout(() => entry.remove(), level === "error" ? 1e4 : 4500);
-}
-function report(err) {
-  console.error("[Game Manager]", err);
-  toast(err.message || err, "error");
-}
 function setup(ctx) {
   const cleanups = [];
   const requests = /* @__PURE__ */ new Map();
@@ -33514,6 +33987,12 @@ function setup(ctx) {
   const tools = (0, import_jquery.default)('<span id="gm_tools"><button type="button" id="gm_toggle" title="Game Manager" aria-label="Game Manager"><i class="fa-solid fa-dice-d20"></i></button><span id="gm_tools_anchor"></span></span>');
   const root = (0, import_jquery.default)('<div id="gm_host"></div>').appendTo(document.body);
   const notices = (0, import_jquery.default)('<div id="gm_notices"></div>').appendTo(document.body);
+  const { notify: toast, clear } = makeToasts(notices[0]);
+  function report(err) {
+    console.error("[Game Manager]", err);
+    toast(err.message || err, "error");
+  }
+  cleanups.push(clear);
   cleanups.push(ctx.dom.addStyle(game_styles_default, { scope: "global" }));
   const mount = ctx.ui.mount("chat_input_tools_right");
   mount.append(tools[0]);
@@ -33537,7 +34016,7 @@ function setup(ctx) {
   }
   const activeConnection = () => ctx.connections?.getActive?.()?.activeProfileId ?? ctx.state.get("connections.active")?.activeProfileId;
   const models = modelPicker(import_jquery.default, rpc, activeConnection, toast);
-  cleanups.push(models.destroy);
+  cleanups.push(models.destroy, bindViewport(root[0], notices[0], document.getElementById("gm_models")));
   const modelAction = ctx.ui.registerInputBarAction({ id: "gm_models", label: "Game Manager models" });
   cleanups.push(modelAction.onClick(models.open));
   function session(chatId) {
@@ -33634,6 +34113,7 @@ function setup(ctx) {
   }
   function select(chatId, discard = false) {
     if (closing) return;
+    clear();
     const old = current;
     current = chatId ? session(chatId) : null;
     const selected = current;

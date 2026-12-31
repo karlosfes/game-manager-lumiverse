@@ -1,3 +1,4 @@
+import { compactBubble, scheduleBubble, resultGroup } from "./compactBubble.js";
 import { composerAnchor } from "../host/composer.js";
 // Dice roll bubble — visual feedback for the pre-master flow.
 // Phase 1 (rolling): a bubble floats centered ABOVE the chat input bar; a dice
@@ -22,6 +23,7 @@ export const rollAttachment = () => !!extension_settings[extensionName]?.roll_at
 
 class DiceBubble {
     constructor() {
+        this._compact = null;
         this.el = null;
         this.tierEls = new Map();
         this._faceTimer = null;
@@ -32,6 +34,7 @@ class DiceBubble {
 
     // Centers the bubble horizontally over the chat input bar, hugging its top edge.
     _position() {
+        this._compact?.();
         const sf = composerAnchor();
         if (!sf) return;
         const rect = sf.getBoundingClientRect();
@@ -102,6 +105,7 @@ class DiceBubble {
         this.head.append(this.icon, this.status);
         this.tiers = $("<div>").addClass("gm_dice_tiers");
         this.el.append(this.head, this.tiers);
+        this._compact = compactBubble(this);
         this._startDiceCycle();
         this._position();
         return this;
@@ -143,6 +147,7 @@ class DiceBubble {
         this.status.find(".gm_dice_shimmer").remove();
         this.status.text(`${winner.name} — ${winner.outcome}`);
         this.el.addClass("gm_dice_resolved");
+        this._compact?.();
         this._scheduleClose(4200);
     }
 
@@ -153,12 +158,13 @@ class DiceBubble {
         this.status.find(".gm_dice_shimmer").remove();
         this.status.text("No roll needed.");
         this.el.addClass("gm_dice_resolved");
+        this._compact?.();
         this._scheduleClose(1500);
     }
 
     _scheduleClose(ms) {
         clearTimeout(this._closeTimer);
-        this._closeTimer = setTimeout(() => this.close(), ms);
+        scheduleBubble(this, ms);
     }
 
     close(instant = false) {
@@ -169,6 +175,7 @@ class DiceBubble {
         this._sweepTimer = null;
         if (!this.el) return;
         const el = this.el;
+        this._compact = null;
         this.el = null;
         this.tierEls.clear();
         if (instant) {
@@ -200,9 +207,25 @@ export function appendResultChip(mesEl, { icon = "fa-dice-d6", title, tier, outc
     // decodeEntities: rolls persisted before agent output was entity-decoded
     // still carry "-style escapes — heal them at render time.
     chip.append($("<div>").addClass("gm_roll_file_outcome").text(decodeEntities(outcome)));
+    chip.attr({role:"button", tabindex:0, "aria-expanded":"false"});
+    chip.on("click keydown", e => {
+        if (e.type === "keydown" && !["Enter"," "].includes(e.key)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        chip.toggleClass("gm_roll_open").attr("aria-expanded",String(chip.hasClass("gm_roll_open")));
+    });
     const wrap = mesEl.querySelector(".gm_cards");
-    if (wrap) $(wrap).append(chip);
-    else $(mesEl.querySelector(".gm_anchor")).after(chip);
+    if (wrap) {
+        const rows = wrap.querySelector(".gm_result_rows");
+        if (rows) {
+            $(rows).append(chip);
+            $(wrap).find(".gm_result_label span").text(rows.children.length + " rolls");
+        } else {
+            $(wrap).append(chip);
+            const chips = $(wrap).children(".gm_roll_file");
+            if (chips.length > 1) $(wrap).append(resultGroup(chips, chips.length + " rolls"));
+        }
+    } else $(mesEl.querySelector(".gm_anchor")).after(chip);
     logDebug("roll attachment: chip appended", { title, tier, wrapper: !!wrap });
     return true;
 }

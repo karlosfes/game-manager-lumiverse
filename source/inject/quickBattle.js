@@ -16,6 +16,7 @@
 // - Swiping the reply generates a real narration of the same round (the
 //   round replays, never re-rolls); swiping back shows the cards again.
 
+import { resultGroup, roundSummary } from "../ui/compactBubble.js";
 import { getContext } from "../host/context.js";
 
 
@@ -103,7 +104,7 @@ function renderQuickReply(mesEl, msg) {
     const id = Number(mesEl.getAttribute("mesid"));
     const record = getContext()?.chat?.[id - 1]?.gm_contest;
     if (!record?.cards) return;
-    const box = $("<div>").addClass("gm_quick_reply").append(roundCardsEl(record.cards, { icon: record.icon || "" }));
+    const box = $("<div>").addClass("gm_quick_reply").append(resultGroup(roundCardsEl(record.cards, { icon: record.icon || "" }),roundSummary(record.cards)));
     if (record.over) box.append($("<div>").addClass("gm_quick_over").text("The fight is over."));
     $(mesEl.querySelector(".gm_anchor")).after(box);
 }

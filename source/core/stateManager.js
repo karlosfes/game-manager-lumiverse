@@ -50,6 +50,7 @@ function _normalizeProgression(c) {
         level: Math.max(1, Math.trunc(Number(p.level) || 1)),
         exp: Math.max(0, Math.trunc(Number(p.exp) || 0)),
         skill_points: Math.max(0, Math.trunc(Number(p.skill_points) || 0)),
+        attr_points: Math.max(0, Math.trunc(Number(p.attr_points) || 0)),
     };
 }
 
@@ -401,18 +402,16 @@ export const stateManager = {
         return true;
     },
 
-    // Uploaded avatar: only the servable file URL is stored here (the
-    // full-quality file lives in ST's "user/files/" folder, uploaded via
-    // util/avatars.js). Survives renames since it hangs off the character.
+    // Custom portrait bytes stay in Spindle user storage. The sheet carries the file ID.
     setCharacterAvatarFile(id, file) {
-        const c = this.getCharacter(id);
+        const c = this.getSheet(id);
         if (!c || !file) return;
         c.avatarFile = file;
         this.emitChange("set_avatar");
     },
 
     clearCharacterAvatarFile(id) {
-        const c = this.getCharacter(id);
+        const c = this.getSheet(id);
         if (!c || !c.avatarFile) return;
         delete c.avatarFile;
         this.emitChange("clear_avatar");
@@ -421,7 +420,7 @@ export const stateManager = {
     // Vertical crop of the party-row banner, as a background-position-y
     // percentage. null clears it back to the CSS default.
     setCharacterBannerY(id, y) {
-        const c = this.getCharacter(id);
+        const c = this.getSheet(id);
         if (!c) return;
         if (y == null) delete c.bannerY;
         else c.bannerY = Math.max(0, Math.min(100, Math.round(y)));
@@ -1039,56 +1038,69 @@ export const stateManager = {
     },
 
     // ---------- conversions (full sheet preserved in every direction) ----------
-    // Roster ally -> enemy (restores their saved sheet when they had one).
+    // Move the actual sheet. Reconstructing just its containers loses the level,
+    // skill tree, bond, portrait, aliases and references to the sheet ID.
+    _moveSheet(sheet, side) {
+        const d = this.getData();
+        if (!sheet.id || [...d.characters, ...d.enemies].some(c => c.id === sheet.id)) sheet.id = genId();
+        for (const key of CHARACTER_CONTAINERS) {
+            if (!Array.isArray(sheet[key])) sheet[key] = [];
+        }
+        _normalizeProgression(sheet);
+        if (side === "party") {
+            _normalizeSkillTree(sheet);
+            d.characters.push(sheet);
+            d.activeCharacterId = sheet.id;
+        } else {
+            d.enemies.push(sheet);
+        }
+        this._conformLinked(sheet);
+        return sheet;
+    },
+
     rosterToEnemy(id) {
         const d = this.getData();
         const entry = d.roster.find(x => x.id === id);
         if (!entry) return null;
         d.roster = d.roster.filter(x => x.id !== id);
-        return this.addEnemy(entry.name, entry.sheet || null);
+        if (!entry.sheet) return this.addEnemy(entry.name);
+        const sheet = entry.sheet;
+        sheet.name = entry.name;
+        if (entry.template_link) sheet.template_link = true;
+        this._moveSheet(sheet, "enemy");
+        this.emitChange("roster_to_enemy");
+        return sheet;
     },
 
-    // Enemy joins the party (recruited) — keeps their full sheet.
     enemyToCharacter(id) {
         const d = this.getData();
         const enemy = d.enemies.find(c => c.id === id);
         if (!enemy) return null;
-        const sheet = {};
-        for (const key of CHARACTER_CONTAINERS) sheet[key] = structuredClone(enemy[key] || []);
         d.enemies = d.enemies.filter(c => c.id !== id);
-        // A recruited enemy keeps its own sheet shape (link from the sheet view).
-        return this.addCharacter(enemy.name, sheet, { link: false });
+        this._moveSheet(enemy, "party");
+        this.emitChange("add_character");
+        return enemy;
     },
 
-    // Party member defects to the enemy side — keeps their full sheet.
     characterToEnemy(id) {
         const d = this.getData();
         const char = d.characters.find(c => c.id === id);
         if (!char) return null;
-        const sheet = {};
-        for (const key of CHARACTER_CONTAINERS) sheet[key] = structuredClone(char[key] || []);
         d.characters = d.characters.filter(c => c.id !== id);
-        if (d.activeCharacterId === id) {
-            d.activeCharacterId = d.characters[0]?.id ?? null;
-        }
-        const enemy = { id: genId(), name: char.name };
-        for (const key of CHARACTER_CONTAINERS) enemy[key] = sheet[key];
-        d.enemies.push(enemy);
-        this._conformLinked(enemy);
+        if (d.activeCharacterId === id) d.activeCharacterId = d.characters[0]?.id ?? null;
+        this._moveSheet(char, "enemy");
         this.emitChange("character_to_enemy");
-        return enemy;
+        return char;
     },
 
-    // Enemy demoted to a lightweight roster ally — keeps their full sheet.
     enemyToRoster(id) {
         const d = this.getData();
         const enemy = d.enemies.find(c => c.id === id);
         if (!enemy) return null;
-        const sheet = {};
-        for (const key of CHARACTER_CONTAINERS) sheet[key] = structuredClone(enemy[key] || []);
         d.enemies = d.enemies.filter(c => c.id !== id);
         const entry = defaultEntry("roster", { name: enemy.name, note: "" });
-        entry.sheet = { ...sheet, id: enemy.id, name: enemy.name, progression: structuredClone(enemy.progression) };
+        entry.sheet = structuredClone(enemy);
+        if (enemy.template_link) entry.template_link = true;
         d.roster.push(entry);
         this.emitChange("enemy_to_roster");
         return entry;

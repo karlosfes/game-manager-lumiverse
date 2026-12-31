@@ -1,23 +1,11 @@
+import { bindViewport } from "./host/viewport.js";
 import { requestId } from "./host/requestId.js";
 import { modelPicker } from "./ui/modelPicker.js";
 import jq from "jquery";
 import { createGame } from "game-factory";
 import css from "game-styles";
 
-function toast(message, level = "info") {
-    const entry = document.createElement("div");
-    entry.className = "gm_notice gm_" + level;
-    entry.role = "status";
-    entry.textContent = String(message);
-    const notices = document.getElementById("gm_notices");
-    if (notices?.lastChild?.textContent === entry.textContent) notices.lastChild.remove();
-    notices?.append(entry);
-    setTimeout(() => entry.remove(), level === "error" ? 10000 : 4500);
-}
-function report(err) {
-    console.error("[Game Manager]", err);
-    toast(err.message || err, "error");
-}
+import { makeToasts } from "./ui/feedback.js";
 
 export function setup(ctx) {
     const cleanups = [];
@@ -26,6 +14,12 @@ export function setup(ctx) {
     const tools = jq('<span id="gm_tools"><button type="button" id="gm_toggle" title="Game Manager" aria-label="Game Manager"><i class="fa-solid fa-dice-d20"></i></button><span id="gm_tools_anchor"></span></span>');
     const root = jq('<div id="gm_host"></div>').appendTo(document.body);
     const notices = jq('<div id="gm_notices"></div>').appendTo(document.body);
+    const {notify:toast,clear} = makeToasts(notices[0]);
+    function report(err) {
+        console.error("[Game Manager]", err);
+        toast(err.message || err,"error");
+    }
+    cleanups.push(clear);
     cleanups.push(ctx.dom.addStyle(css, { scope: "global" }));
     const mount = ctx.ui.mount("chat_input_tools_right");
     mount.append(tools[0]);
@@ -53,7 +47,7 @@ export function setup(ctx) {
 
     const activeConnection = () => ctx.connections?.getActive?.()?.activeProfileId ?? ctx.state.get("connections.active")?.activeProfileId;
     const models = modelPicker(jq, rpc, activeConnection, toast);
-    cleanups.push(models.destroy);
+    cleanups.push(models.destroy, bindViewport(root[0],notices[0],document.getElementById("gm_models")));
     const modelAction = ctx.ui.registerInputBarAction({ id: "gm_models", label: "Game Manager models" });
     cleanups.push(modelAction.onClick(models.open));
     function session(chatId) {
@@ -147,6 +141,7 @@ export function setup(ctx) {
 
     function select(chatId, discard = false) {
         if (closing) return;
+        clear();
         const old = current;
         current = chatId ? session(chatId) : null;
         const selected = current;

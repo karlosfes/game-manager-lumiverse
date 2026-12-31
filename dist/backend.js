@@ -155,6 +155,18 @@ function mergeReplies(feature, calls, replies) {
   return [base, ...extra].join("\n").trim() || "<nothing/>";
 }
 
+// host/reply.js
+function checkModelReply(response) {
+  const text = typeof response === "string" ? response : response?.content;
+  const declined = response?.refusal || /^(content_filter|safety|refusal)$/i.test(response?.finish_reason);
+  const prefix = /^\s*(?:(?:I[’']m sorry|I apologize|Sorry)[,.! ]+(?:but )?)?I (?:can(?:not|[’']t)|won[’']t|am unable to) (?:assist|help|comply|fulfi[l]+|provide|generate|respond|continue|process|write|complete|create)\b/i;
+  if (declined || prefix.test(text)) {
+    const detail = String(response?.refusal || text || "").trim().slice(0, 1200);
+    throw new Error("Model refused the request." + (detail ? " " + detail : ""));
+  }
+  return text;
+}
+
 // host/prompt.js
 function insertContext(messages, turn, generationType) {
   const bonds = new Map(turn.bonds || []);
@@ -335,7 +347,16 @@ async function readPersona(chat, userId, personaId) {
   const id = personaId || chat.metadata?.active_persona_id;
   const selected = safeId(id) ? await api.personas.get(id, userId) : null;
   const p = selected || await api.personas.getActive(userId);
-  return p && { name: p.name, description: p.description, image_id: p.image_id };
+  return p && { id: p.id, updated_at: p.updated_at, name: p.name, description: p.description, image_id: p.image_id };
+}
+async function portraitIndex(collection, userId) {
+  const rows = [];
+  for (let offset = 0; ; ) {
+    const { data, total } = await collection.list({ userId, limit: 200, offset });
+    for (const { id, name, image_id, updated_at } of data) rows.push({ id, name, image_id, updated_at });
+    offset += data.length;
+    if (!data.length || offset >= total || !Number.isFinite(total)) return rows;
+  }
 }
 async function scene(chat, userId, personaId) {
   const [messages, persona, card] = await Promise.all([
@@ -354,7 +375,7 @@ async function scene(chat, userId, personaId) {
       send_date: m.send_date
     })),
     note: chat.metadata?.authors_note?.content || chat.metadata?.note_prompt || "",
-    card: card && { id: card.id, name: card.name, description: card.description, scenario: card.scenario, image_id: card.image_id },
+    card: card && { id: card.id, updated_at: card.updated_at, name: card.name, description: card.description, scenario: card.scenario, image_id: card.image_id },
     persona
   };
 }
@@ -406,23 +427,24 @@ async function generate(req, userId, session) {
   }
   const input = { messages, userId, connection_id: calls[0].id };
   if (calls.length > 1) {
-    const replies = await Promise.all(calls.map(async (call) => (await api.generate.quiet({
+    const replies = await Promise.all(calls.map(async (call) => checkModelReply(await api.generate.quiet({
       ...input,
       connection_id: call.id,
       messages: restrictPrompt(messages, call)
-    })).content));
+    }))));
     return mergeReplies(req.feature, calls, replies);
   }
-  if (!req.stream) return (await api.generate.quiet(input)).content;
+  if (!req.stream) return checkModelReply(await api.generate.quiet(input));
   let text = "";
   for await (const chunk of api.generate.quietStream(input)) {
+    if (chunk.refusal || chunk.finish_reason) checkModelReply(chunk);
     if (chunk.type === "token") {
       text += chunk.token;
       send({ chunk: chunk.token, id: req.id }, userId, session);
     }
     if (chunk.type === "error") throw new Error(chunk.error || "Streaming failed");
   }
-  return text;
+  return checkModelReply(text);
 }
 async function request(req, userId, session) {
   if (req.method === "models") return modelOptions(userId, req);
@@ -435,15 +457,19 @@ async function request(req, userId, session) {
   const chat = await owned(req.chatId, userId);
   switch (req.method) {
     case "load": {
-      const [info, settings, game, cards, people] = await Promise.all([
+      const [info, settings, game] = await Promise.all([
         scene(chat, userId, chat.metadata?.active_persona_id || req.personaId),
         read("settings.json", userId),
-        read(pathFor(chat.id), userId),
-        api.characters.list({ limit: 250, userId }),
-        api.personas.list({ limit: 250, userId })
+        read(pathFor(chat.id), userId)
       ]);
-      const images = (list) => list.data.filter((c) => c.image_id).map(({ name, image_id }) => ({ name, image_id }));
-      return { info, settings, game, portraits: images(cards), personas: images(people) };
+      return { info, settings, game };
+    }
+    case "portraits": {
+      const [portraits, personas] = await Promise.all([
+        portraitIndex(api.characters, userId),
+        portraitIndex(api.personas, userId)
+      ]);
+      return { portraits, personas };
     }
     case "scene":
       return scene(chat, userId, req.personaId);

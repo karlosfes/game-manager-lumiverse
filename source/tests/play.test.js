@@ -201,3 +201,53 @@ test("cost and cooldown upgrades affect actual uses and refund in either branch 
     assert.equal(hero.skills[0].cooldown,2);
     assert.equal(hero.skills[0].description,"Chill");
 });
+
+test("recruitment and defection keep the entire sheet, progression, tree and portrait",async()=>{
+    const {hero}=game(()=>segment());
+    await skillTree.generateSegment(hero.id);
+    progression.refundPoints(hero.id,2);
+    assert.ok(skillTree.unlock(hero.id,"n0").ok);
+    hero.aliases=["Scout"];
+    Object.assign(hero.progression,{level:7,exp:44,attr_points:3});
+    stateManager.setCharacterAvatarFile(hero.id,"gm-00000000-0000-0000-0000-000000000001");
+    stateManager.setCharacterBannerY(hero.id,35);
+    const before=structuredClone(hero);
+    const {parseToolBlocks, applyToolBlocks}=await import("../core/toolParser.js");
+    for (const side of ["enemy","party"]) {
+        const result = applyToolBlocks(parseToolBlocks('<transfer><move name="Nia" to="'+side+'"/></transfer>'));
+        assert.ok(result);
+        assert.deepEqual(stateManager.getSheet(hero.id),before);
+    }
+    const enemy = stateManager.characterToEnemy(hero.id);
+    const benched = stateManager.enemyToRoster(enemy.id);
+    const returned = stateManager.rosterToEnemy(benched.id);
+    assert.deepEqual(returned,before);
+    const entry=stateManager.enemyToRoster(returned.id);
+    assert.deepEqual(stateManager.promoteRosterEntry(entry.id),before);
+    assert.deepEqual(stateManager.enemyToCharacter(stateManager.characterToEnemy(hero.id).id),before);
+});
+
+test("stamina costs, waiting, capped recovery and undo remain local",async()=>{
+    const {hero,calls}=game(()=>assert.fail("local action requested a model"));
+    hero.resources[1].name="Stamina";
+    hero.skills[0].cost="4 Stamina";
+    await useAction({...skill,local:true});
+    assert.equal(hero.resources[1].value,2);
+    passTurn();
+    assert.equal(hero.resources[1].value,2);
+    await useAction({...item,local:true,resource:"Stamina",delta:10});
+    assert.equal(hero.resources[1].value,10);
+    assert.equal(hero.inventory[0].qty,1);
+    undoAction();
+    assert.equal(stateManager.getCharacter("p").resources[1].value,2);
+    assert.deepEqual(calls,[]);
+});
+
+test("a refusal never spends items, mana or cooldown turns",async()=>{
+    const {hero,calls}=game(()=>"I'm sorry, but I cannot assist with that request.");
+    const before=structuredClone(hero);
+    await assert.rejects(useAction(skill), /refused/);
+    await assert.rejects(useAction(item), /refused/);
+    assert.deepEqual(hero,before);
+    assert.deepEqual(calls,["useSkill","useItem"]);
+});

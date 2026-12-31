@@ -135,3 +135,14 @@ test("the router's known payment skips the accountant and a missing amount invok
     assert.equal(coins.qty,73);
     assert.deepEqual(calls,["transactions"]);
 });
+
+test("a narrated rest can restore stamina through tracking once, up to its cap", async () => {
+    const {st,calls} = fixture(() => '<change_values><char>Elowen</char><resource name="Stamina" delta="7"/></change_values>');
+    const resource = stateManager.getCharacters()[0].resources[0];
+    resource.name = "Stamina";
+    st.chat[0].mes = "I sleep at the inn.";
+    st.chat[1].mes = "Elowen sleeps soundly through the night. When morning comes, she wakes refreshed and ready for the next leg of the journey.";
+    await handlePostTurn(1);
+    assert.deepEqual(calls,["tracker"]);
+    assert.equal(resource.value,10);
+});

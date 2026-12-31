@@ -1,3 +1,4 @@
+import { compactBubble, scheduleBubble, resultGroup, roundSummary } from "./compactBubble.js";
 import { composerAnchor } from "../host/composer.js";
 // Combat bubble — side-by-side visual feedback for Combat Mode (Text).
 // One bubble floats centered above the chat input bar (same spot as the dice
@@ -25,6 +26,7 @@ const richUI = () => !!extension_settings[extensionName]?.combat_rich_clash_ui;
 
 class CombatBubble {
     constructor() {
+        this._compact = null;
         this.el = null;
         this.groupsEl = null;
         this._groupEls = [];
@@ -55,6 +57,7 @@ class CombatBubble {
 
     // Centers the bubble horizontally over the chat input bar, hugging its top edge.
     _position() {
+        this._compact?.();
         const sf = composerAnchor();
         if (!sf) return;
         const rect = sf.getBoundingClientRect();
@@ -90,6 +93,7 @@ class CombatBubble {
         this.actionsEl.append(this.partyCol);
         this.groupsEl = $("<div>").addClass("gm_combat_groups");
         this.el.append(this.head, this.actionsEl, this.groupsEl);
+        this._compact = compactBubble(this);
         this._groupEls = [];
         this._actionCount = 0;
         this.enemyCol = null;
@@ -378,7 +382,7 @@ class CombatBubble {
         this.status.text(text || "Combat resolved.");
         this.el.addClass("gm_dice_resolved");
         clearTimeout(this._closeTimer);
-        this._closeTimer = setTimeout(() => this.close(), 10000);
+        scheduleBubble(this, 10000);
         this._position();
     }
 
@@ -395,6 +399,7 @@ class CombatBubble {
         for (const index of [...this._rollTimers.keys()]) this.stopGroupRoll(index);
         if (!this.el) return;
         const el = this.el;
+        this._compact = null;
         this.el = null;
         this.groupsEl = null;
         this._groupEls = [];
@@ -471,7 +476,7 @@ export function attachContestToMessage(mesId, rows, cards = null, icon = "") {
 
 // DOM-only, like the chips: the message text is never touched.
 function appendRoundCards(mesEl, cards, icon) {
-    const box = $("<div>").addClass("gm_roll_file gm_round_file").append(roundCardsEl(cards, { icon }));
+    const box = $("<div>").addClass("gm_roll_file gm_round_file").append(resultGroup(roundCardsEl(cards, { icon }),roundSummary(cards)));
     const wrap = mesEl.querySelector(".gm_cards");
     if (wrap) $(wrap).append(box);
     else $(mesEl.querySelector(".gm_anchor")).after(box);

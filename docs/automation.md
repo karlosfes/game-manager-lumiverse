@@ -50,4 +50,6 @@ The comparison used [Game Manager 1.75](https://github.com/closuretxt/game-manag
 
 Additional Lumiverse checks for 0.3.0 covered per-chat persona selection, six tiers expanding to twelve, item and skill use with an unsent draft, undo, random enemies, distinct saved connections and prompt injection with zero, one and two preset macros. The model responses were scripted.
 
+Mobile checks for 0.3.1 used the frontend and server from [the Android nightly](https://github.com/prolix-oc/Lumiverse-AndroidApp/releases/tag/android-v0.3.5-nightly.20261230.96) with touch input in Chromium. The tests covered widths of 320, 360 and 740 pixels, saved character and persona images, uploading and removing an override, and moving an enemy into the party and back. Two declined requests shared one notice and left the sheet and chat unchanged. Seven saved rolls and a seven-action contest each collapsed to a single row. The Android emulator failed during system startup, before a native WebView test could run.
+
 The [regression tests](../source/tests/automation.test.js) can be run with `npm test` from `source/`. The browser comparison exercises the integrations with controlled replies. It does not establish model quality, physical Android behavior, group chat behavior or parity for every rules combination. Keep the active chat open while the models work.

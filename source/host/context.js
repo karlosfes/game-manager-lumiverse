@@ -13,7 +13,6 @@ export function bind(host) {
     context = {
         ...host,
         chatMetadata: { game_manager: host.loaded.game.data.manager || {} },
-        portraits: host.loaded.portraits, personas: host.loaded.personas,
         chat: [], getCurrentChatId: () => host.chatId,
         saveChat: () => host.changed("save"),
         saveMetadata: () => host.changed("save"),

@@ -1,3 +1,4 @@
+import { compactBubble, scheduleBubble } from "./compactBubble.js";
 import { composerAnchor } from "../host/composer.js";
 // Status bubble — live feedback for the pre-turn pipeline.
 // The story generation waits for the pre-pass LLM, during which the UI looks
@@ -7,6 +8,7 @@ import { composerAnchor } from "../host/composer.js";
 
 class StatusBubble {
     constructor() {
+        this._compact = null;
         this.el = null;
         this.head = null;
         this.icon = null;
@@ -18,6 +20,7 @@ class StatusBubble {
 
     // Hugs the top edge of the send form, centered (same anchor as the dice bubble).
     _position() {
+        this._compact?.();
         if (!this.el) return;
         const sf = composerAnchor();
         if (!sf) return;
@@ -51,13 +54,14 @@ class StatusBubble {
         }
         this.lines = $("<div>").addClass("gm_status_lines");
         this.el.append(this.lines);
+        this._compact = compactBubble(this);
         this._position();
         return this;
     }
 
     // Shows (or updates) the bubble with a spinner — the pipeline is working.
     show(text) {
-        if (!this.el || this._isNotification) this._build(text);
+        if (!this.el || this._isNotification || this.el.hasClass("gm_status_done")) this._build(text);
         else this.status.text(text || "");
         this._isNotification = false;
         this.icon.attr("class", "fa-solid fa-compass gm_status_spin");
@@ -103,7 +107,7 @@ class StatusBubble {
         this.icon.attr("class", "fa-solid fa-circle-check gm_status_check");
         this.el.addClass("gm_status_done");
         clearTimeout(this._closeTimer);
-        this._closeTimer = setTimeout(() => this.close(), 2600);
+        scheduleBubble(this, 2600);
         this._position();
         return this;
     }
@@ -127,7 +131,7 @@ class StatusBubble {
         this.lines.append(this._line(text, html));
         this._position();
         clearTimeout(this._closeTimer);
-        this._closeTimer = setTimeout(() => this.close(), timeout);
+        scheduleBubble(this, timeout);
         return this;
     }
 
@@ -137,6 +141,7 @@ class StatusBubble {
         this._isNotification = false;
         if (!this.el) return;
         const el = this.el;
+        this._compact = null;
         this.el = null;
         this.head = null;
         this.icon = null;

@@ -23,7 +23,7 @@ import { skillTree } from "../core/skillTree.js";
 import { skillTreeView } from "./skillTree.js";
 import { bubbleButton } from "./bubbleButton.js";
 import { manualRun } from "../inject/postTurn.js";
-import { getCharacterAvatar, clearAvatarCache, uploadCharacterAvatar, deleteCharacterAvatar, resolveAvatar, extractDominantColor } from "../util/avatars.js";
+import { clearAvatarCache, uploadCharacterAvatar, deleteCharacterAvatar, resolveAvatar, extractDominantColor } from "../util/avatars.js";
 import { fadeOutRemove } from "../util/fx.js";
 import { settingsUI } from "./settingsUI.js";
 import { characterView, clearEditorState, injectPin } from "./characterView.js";
@@ -221,6 +221,9 @@ class MainPanel {
     }
 
     open(persist = true) {
+        clearAvatarCache();
+        clearTimeout(this._closeTimer);
+        this.root.off("animationend.gmpanel");
         // Replay the open animation (opacity + slight rise) on every open.
         this.root.removeClass("gm_panel_out").removeClass("gm_panel_in");
         void this.root[0].offsetWidth; // force reflow so the animation restarts
@@ -244,7 +247,7 @@ class MainPanel {
             this.root.removeClass("gm_panel_out").hide();
         };
         this.root.off("animationend.gmpanel").one("animationend.gmpanel", finish);
-        setTimeout(finish, 350); // fallback if the animation event is missed
+        this._closeTimer = setTimeout(finish, 350); // fallback if the animation event is missed
         const win = this._window;
         win.open = false;
         saveSettingsDebounced();
@@ -408,6 +411,8 @@ class MainPanel {
             btn.on("click", () => {
                 this.activeTab = tab.id;
                 this.render();
+                $("#gm_tab_content").scrollTop(0);
+                this._scrollActiveTabIntoView(bar);
             });
             bar.append(btn);
         }
@@ -427,8 +432,11 @@ class MainPanel {
 
     _renderContent() {
         const content = $("#gm_tab_content").empty();
+        const view = [this.activeTab, this.selectedEnemyId, this.selectedCharacterId].join("/");
+        if (view !== this._lastView) content.scrollTop(0);
+        this._lastView = view;
         // The window backdrop only shows while a character sheet is open.
-        this.root.find(".gm_window_backdrop").removeClass("gm_has_pic");
+        this.root.find(".gm_window_backdrop").removeClass("gm_has_pic").css("--gm-backdrop","");
         const edit = this.editMode;
         switch (this.activeTab) {
             case "actions":
@@ -460,35 +468,34 @@ class MainPanel {
     }
 
     // ---------- Party tab: character list (home) ----------
-    // Avatar with layered fallbacks: icon placeholder until resolved, icon
-    // again if the resolved picture fails to load. Never leaves a broken <img>.
-    // Picture comes from util/avatars.js: uploaded file, ST character or
-    // persona of the same name (see resolveAvatar for the chain).
-    _buildAvatar(name, large = false, onResolved = null) {
+    _buildAvatar(sheet, large = false, onResolved = null, enemy = false) {
         const wrap = $("<div>").addClass("gm_avatar").toggleClass("gm_avatar_lg", large);
-        const icon = $("<i>").addClass("fa-solid fa-user");
+        const icon = $("<i>").addClass(enemy ? "fa-solid fa-skull" : "fa-solid fa-user");
         const img = $("<img>").attr("alt", "").hide();
-        img.on("error", () => {
-            img.hide().removeAttr("src");
-            icon.show();
-        });
+        img.on("error", () => { img.hide().removeAttr("src"); icon.show(); });
         wrap.append(icon, img);
-        resolveAvatar(name).then(res => {
-            if (res?.url && img.length) {
-                img.attr("src", res.url).show();
-                icon.hide();
-            }
-            onResolved?.(res ?? null);
-        }).catch(() => { onResolved?.(null); /* keep placeholder */ });
+        resolveAvatar(sheet).then(res => {
+            if (!wrap[0]?.isConnected || !res?.url) return;
+            img.attr("src",res.url).show();
+            icon.hide();
+            onResolved?.(res);
+        }).catch(() => {});
         return wrap;
     }
 
-    // Edit-mode overlay for the sheet avatar: camera uploads a user-chosen
-    // picture (stored full-quality on the ST server, its file URL on the
-    // character); xmark removes it (only shown when one was uploaded).
+    _sheetPortrait(header, sheet, edit, enemy = false) {
+        const avatar = this._buildAvatar(sheet, true, res => {
+            // Only the currently mounted sheet can paint the shared backdrop.
+            const backdrop = this.root.find(".gm_window_backdrop");
+            backdrop.css("--gm-backdrop", `url("${res.fullUrl}"), url("${res.url}")`).addClass("gm_has_pic");
+        }, enemy);
+        header.append(avatar);
+        if (edit) header.append(this._avatarEditButtons(sheet));
+    }
+
     _avatarEditButtons(char) {
-        const btns = $("<div>").addClass("gm_avatar_actions");
-        const upload = $("<div>").addClass("gm_avatar_btn").attr("title", "Upload picture")
+        const btns = $("<div>").addClass("gm_edit_portrait");
+        const upload = $('<button type="button">').addClass("gm_avatar_btn").attr({title:"Upload picture","aria-label":"Upload picture"})
             .append($("<i>").addClass("fa-solid fa-camera"));
         const fileInput = $("<input>").attr({ type: "file", accept: "image/*" }).hide();
         upload.on("click", () => fileInput.trigger("click"));
@@ -508,7 +515,7 @@ class MainPanel {
         btns.append(upload, fileInput);
 
         if (char.avatarFile) {
-            const remove = $("<div>").addClass("gm_avatar_btn").attr("title", "Remove picture")
+            const remove = $('<button type="button">').addClass("gm_avatar_btn").attr({title:"Remove picture","aria-label":"Remove picture"})
                 .append($("<i>").addClass("fa-solid fa-xmark"));
             remove.on("click", async () => {
                 const file = char.avatarFile;
@@ -618,9 +625,9 @@ class MainPanel {
             const nameWrap = $("<div>").addClass("gm_entry_main");
             // Flavor: a stripe of the character's picture on the row's left
             // edge, and the name tinted with the picture's dominant color.
-            nameWrap.append(this._buildAvatar(c.name, false, async (res) => {
+            nameWrap.append(this._buildAvatar(c, false, async (res) => {
                 if (!res?.url || !row.length) return;
-                row.css("--gm-row-img", `url("${res.url}")`);
+                row.css("--gm-row-img", `url("${res.fullUrl}"), url("${res.url}")`);
                 const color = await extractDominantColor(res.url);
                 if (color) {
                     row.find(".gm_entry_name").css({
@@ -954,7 +961,7 @@ class MainPanel {
         const top = $("<div>").addClass("gm_entry_top");
 
         const nameWrap = $("<div>").addClass("gm_entry_main");
-        nameWrap.append($("<i>").addClass("fa-solid fa-skull").css({ marginRight: "6px", opacity: 0.85 }));
+        nameWrap.append(this._buildAvatar(e, false, res => row.css("--gm-row-img", `url("${res.fullUrl}"), url("${res.url}")`), true));
         nameWrap.append($("<span>").addClass("gm_entry_name").text(e.name));
         top.append(nameWrap);
 
@@ -1181,7 +1188,7 @@ class MainPanel {
     // ---------- Enemies tab: enemy sheet (with its own sub-tabs) ----------
     _renderEnemySheet(content, enemy, edit) {
         const header = $("<div>").addClass("gm_sheet_header");
-        header.append($("<i>").addClass("fa-solid fa-skull").css({ fontSize: "1.4em", opacity: 0.85 }));
+        this._sheetPortrait(header, enemy, edit, true);
         header.append($("<b>").addClass("gm_sheet_name").text(enemy.name));
         if (progression.isEnabled()) header.append(this._progBadges(enemy));
         content.append(header);
@@ -1271,20 +1278,8 @@ class MainPanel {
 
     // ---------- Party tab: character sheet (with its own sub-tabs) ----------
     _renderCharacterSheet(content, char, edit) {
-        // Blurred character picture covering the whole window — only layered
-        // in when a picture actually resolves; otherwise the plain window.
-        const backdrop = this.root.find(".gm_window_backdrop");
-        resolveAvatar(char.name).then(res => {
-            if (res?.fullUrl && backdrop.length) {
-                // The ::before layer paints from this var (see style.css).
-                backdrop.css("--gm-backdrop", `url("${res.fullUrl}")`).addClass("gm_has_pic");
-            }
-        }).catch(() => { /* plain background */ });
-
         const header = $("<div>").addClass("gm_sheet_header");
-        const avatar = this._buildAvatar(char.name, true);
-        if (edit) avatar.addClass("gm_avatar_editable").append(this._avatarEditButtons(char));
-        header.append(avatar);
+        this._sheetPortrait(header, char, edit);
         header.append($("<b>").addClass("gm_sheet_name").text(char.name));
         if (char.aliases?.length) {
             header.append($("<span>").addClass("gm_sheet_aka").attr("title", "Also known as").text(`aka ${char.aliases.join(", ")}`));
