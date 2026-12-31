@@ -66,6 +66,7 @@ test("only a live, acknowledged turn may start router work, even if the browser 
     running.fn();
     await pending;
     assert.equal(f.sent.at(-1).msg.type,"cancel");
+    await f.receive({type:"delivered",ticket:f.sent.at(-1).msg.ticket},"user","tab");
     const expired = f.prepare(ctx);
     const late = f.sent.at(-1).msg;
     const before = f.sent.length;
@@ -120,6 +121,7 @@ test("close, cancellation and generation errors cannot trigger tracking", async 
     abort.abort();
     assert.equal(await next,ctx);
     assert.equal(f.sent.at(-1).msg.type,"cancel");
+    await f.receive({type:"delivered",ticket:f.sent.at(-1).msg.ticket},"user","tab");
     const end = f.events.GENERATION_ENDED, event = {...ctx,messageId:"reply",generationId:"gen"};
     const count = f.sent.length;
     end({...event,error:"cancelled"},"user");
@@ -262,4 +264,69 @@ test("portrait library loads every Spindle page including legacy avatars without
     assert.equal(value.portraits.at(-1).id,"card201");
     assert.equal(value.portraits[0].description,undefined);
     assert.equal(value.personas[0].id,"player");
+});
+
+test("reconnection replays the original model response only to the requesting account and document",async()=>{
+    const f=fixture();
+    const job=Promise.withResolvers();
+    let calls=0;
+    f.host.connections={list:async()=>[{id:"local"}]};
+    f.host.generate={quiet:async()=>{calls++;return job.promise;}};
+    const msg={chatId:"main",id:"action-1",method:"generate",feature:"useSkill",messages:[],activeId:"local",recoverable:true};
+    const sync={type:"resume",ids:[msg.id],chatId:"main"};
+    const pending=f.receive(msg,"user","tab");
+    await f.receive(msg,"user","tab");
+    await f.receive(sync,"user","tab");
+    assert.equal(f.sent.length,0);
+    f.events.FRONTEND_SESSION_CLOSED({frontendSessionId:"tab"});
+    job.resolve({content:"Skill resolved"});
+    await pending;
+    assert.equal(f.sent.at(-1).msg.value,"Skill resolved");
+    for (const [account,tab] of [["other","tab"],["user","other"]]) {
+        await f.receive(sync,account,tab);
+        assert.equal(f.sent.at(-1).msg.type,"missing");
+        assert.equal(f.sent.at(-1).msg.value,undefined);
+    }
+    await f.receive(sync,"user","tab");
+    assert.equal(f.sent.at(-1).msg.value,"Skill resolved");
+    const count=f.sent.length;
+    await f.receive({type:"delivered",id:msg.id},"user","tab");
+    await f.receive(sync,"user","tab");
+    await f.receive(msg,"user","tab");
+    assert.equal(f.sent.length,count);
+    assert.equal(calls,1);
+});
+
+test("a missed story completion is kept until its own document acknowledges it",async()=>{
+    const f=fixture();
+    f.events.GENERATION_ENDED({...ctx,messageId:"reply",generationId:"g1"},"user");
+    const msg=f.sent.at(-1).msg;
+    assert.equal(msg.type,"post");
+    assert.ok(msg.ticket);
+    const sync={type:"resume",ids:[],chatId:"main"};
+    await f.receive({type:"delivered",ticket:msg.ticket},"user","other");
+    await f.receive(sync,"other","tab");
+    assert.equal(f.sent.length,1);
+    await f.receive(sync,"user","tab");
+    assert.equal(f.sent[1].msg.ticket,msg.ticket);
+    await f.receive({type:"delivered",ticket:msg.ticket},"user","tab");
+    await f.receive(sync,"user","tab");
+    assert.equal(f.sent.length,2);
+});
+
+test("an acknowledged pre-pass survives reconnect within its existing deadline and rejects stale writes",async()=>{
+    const f=fixture();
+    const task=f.prepare(ctx);
+    const {turnId,chatId}=f.sent.at(-1).msg;
+    await f.receive({turnId,chatId,ack:true},"user","tab");
+    f.events.FRONTEND_SESSION_CLOSED({frontendSessionId:"tab"});
+    await f.receive({type:"resume",chatId},"user","tab");
+    assert.deepEqual(f.sent.map(s=>s.msg.type),["ready","prepare","prepare"]);
+    assert.equal(f.sent.at(-1).msg.turnId,turnId);
+    await f.receive({turnId,chatId,result:{low:"Stamina 7"}},"user","tab");
+    await task;
+    assert.equal(f.macros["gamemaster-low-priority"](ctx),"Stamina 7");
+    await f.receive({id:"late",preTurnId:turnId,chatId,recoverable:true,method:"save",data:{},version:0},"user","tab");
+    assert.match(f.sent.at(-1).msg.error,/Preparation ended/);
+    assert.equal(f.files.size,0);
 });

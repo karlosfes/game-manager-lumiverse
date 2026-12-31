@@ -74,11 +74,11 @@ var GROUPS = [
     ["challengeOracle", "Challenge oracle", "dice", "Judges challenges and obstacles."]
   ]]
 ];
-var MODELS = new Map(GROUPS.flatMap(([, , rows]) => rows.map(([key, label, parent, hint, legacy, tags]) => [key, { key, label, parent, hint, legacy, tags: tags?.split(" ") }])));
+var MODELS = new Map(GROUPS.flatMap(([, , rows]) => rows.map(([key2, label, parent, hint, legacy, tags]) => [key2, { key: key2, label, parent, hint, legacy, tags: tags?.split(" ") }])));
 function legacyChoices(settings) {
   const values = {};
-  for (const { key, legacy } of MODELS.values()) {
-    if (legacy && typeof settings[legacy] === "string" && settings[legacy]) values[key] = settings[legacy];
+  for (const { key: key2, legacy } of MODELS.values()) {
+    if (legacy && typeof settings[legacy] === "string" && settings[legacy]) values[key2] = settings[legacy];
   }
   return values;
 }
@@ -109,20 +109,20 @@ function resolveModel(feature, values, profiles, active) {
 function validateChoices(values, previous, profiles) {
   if (!values || typeof values !== "object" || Array.isArray(values)) throw new Error("Invalid model selections.");
   const clean = {};
-  for (const [key, value] of Object.entries(values)) {
-    if (!MODELS.has(key) || typeof value !== "string") throw new Error("Invalid model selection.");
+  for (const [key2, value] of Object.entries(values)) {
+    if (!MODELS.has(key2) || typeof value !== "string") throw new Error("Invalid model selection.");
     if (!value) continue;
-    if (value !== ACTIVE && value !== previous[key] && !profiles.some((p) => p.id === value))
-      throw new Error(MODELS.get(key).label + " needs an available saved connection. Refresh the list.");
-    clean[key] = value;
+    if (value !== ACTIVE && value !== previous[key2] && !profiles.some((p) => p.id === value))
+      throw new Error(MODELS.get(key2).label + " needs an available saved connection. Refresh the list.");
+    clean[key2] = value;
   }
   return clean;
 }
 function planGeneration(feature, parts, values, profiles, active) {
-  function target(key) {
-    const profile = resolveModel(key, values, profiles, active);
+  function target(key2) {
+    const profile = resolveModel(key2, values, profiles, active);
     if (!profile) {
-      throw new Error(MODELS.get(key).label + " needs a saved connection. Open Game Manager → Models to choose one.");
+      throw new Error(MODELS.get(key2).label + " needs a saved connection. Open Game Manager → Models to choose one.");
     }
     return profile.id;
   }
@@ -130,9 +130,9 @@ function planGeneration(feature, parts, values, profiles, active) {
   const calls = /* @__PURE__ */ new Map([[main.id, main]]);
   const pass = feature === "manual" ? "tracker" : feature;
   if (pass === "router" || pass === "tracker") {
-    for (const { key, parent, tags } of MODELS.values()) {
-      if (!tags || parent !== pass || !parts?.[key] || !values[key]) continue;
-      const id = target(key);
+    for (const { key: key2, parent, tags } of MODELS.values()) {
+      if (!tags || parent !== pass || !parts?.[key2] || !values[key2]) continue;
+      const id = target(key2);
       if (id === main.id) continue;
       if (!calls.has(id)) calls.set(id, { id, include: [] });
       calls.get(id).include.push(...tags);
@@ -153,6 +153,96 @@ function mergeReplies(feature, calls, replies) {
   const extra = calls.slice(1).flatMap((call, i) => String(replies[i + 1] || "").match(regex(call.include)) || []);
   if (feature === "router" && extra.length) base = base.replace(/<nothing\b[^>]*>/gi, "");
   return [base, ...extra].join("\n").trim() || "<nothing/>";
+}
+
+// host/delivery.js
+var RECOVERY_MS = 10 * 6e4;
+var key = (user, document, id) => JSON.stringify([user, document, id]);
+function deliveryStore(send2, instance) {
+  const receipts = /* @__PURE__ */ new Map();
+  const events = /* @__PURE__ */ new Map();
+  function remember(map, id, entry) {
+    map.set(id, entry);
+    const timer = setTimeout(() => {
+      if (map.get(id) === entry) map.delete(id);
+    }, RECOVERY_MS);
+    timer?.unref?.();
+    entry.timer = timer;
+  }
+  function deliver(entry) {
+    if (entry.reply) send2(entry.reply, entry.user, entry.session);
+  }
+  function release(map, id) {
+    const entry = map.get(id);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    map.delete(id);
+  }
+  function bounded(map, entry) {
+    let count = 0;
+    for (const item of map.values()) {
+      if (item.user === entry.user && item.session === entry.session && item.reply && !item.expired) count++;
+    }
+    if (count < 32) return;
+    for (const [id, item] of map) {
+      if (item.user !== entry.user || item.session !== entry.session || !item.reply || item.expired) continue;
+      if (map === events) release(map, id);
+      else {
+        item.expired = true;
+        item.reply = { id: item.reply.id, error: "Result expired. Check your sheet before trying again.", instance };
+      }
+      break;
+    }
+  }
+  return {
+    async run(msg, user, session, execute) {
+      const id = key(user, session, msg.id);
+      const existing = receipts.get(id);
+      if (existing) return deliver(existing);
+      const entry = { user, session };
+      receipts.set(id, entry);
+      let result;
+      try {
+        result = { value: await execute() };
+      } catch (error) {
+        result = { error: String(error.message || error) };
+      }
+      bounded(receipts, entry);
+      entry.reply = { id: msg.id, instance, ...result };
+      remember(receipts, id, entry);
+      deliver(entry);
+    },
+    // A completed story can arrive while its document is asleep. Its
+    // notification is tiny. The client still checks the current chat tail.
+    event(payload, user, session, ticket) {
+      const entry = { user, session, reply: { ...payload, ticket } };
+      bounded(events, entry);
+      remember(events, key(user, session, ticket), entry);
+      deliver(entry);
+    },
+    ack(msg, user, session) {
+      if (msg.ticket) release(events, key(user, session, msg.ticket));
+      if (msg.id) {
+        const id = key(user, session, msg.id);
+        const entry = receipts.get(id);
+        if (entry?.reply) {
+          entry.reply = null;
+          entry.done = true;
+        }
+      }
+    },
+    resume(msg, user, session) {
+      for (const event of events.values()) {
+        if (event.user === user && event.session === session) deliver(event);
+      }
+      if (!Array.isArray(msg.ids)) return;
+      for (const id of msg.ids.slice(0, 128)) {
+        const entry = receipts.get(key(user, session, id));
+        if (!entry) send2({ type: "missing", id, instance }, user, session);
+        else if (!entry.done) deliver(entry);
+      }
+    }
+  };
 }
 
 // host/reply.js
@@ -313,6 +403,8 @@ var turnKey = (id, preview) => (preview ? "preview:" : "live:") + id;
 var supported = /* @__PURE__ */ new Set(["normal", "continue", "regenerate", "swipe"]);
 var safeId = (id) => typeof id === "string" && /^[a-zA-Z0-9_-]{1,150}$/.test(id);
 var send = (payload, userId, frontendSessionId) => api.sendToFrontend(payload, userId, { frontendSessionId });
+var deliveries = deliveryStore(send, crypto.randomUUID());
+var publish = (payload, user, session) => deliveries.event(payload, user, session, crypto.randomUUID());
 var store = api.userStorage;
 var pathFor = (id) => "chats/" + id + ".json";
 async function read(path, userId) {
@@ -320,8 +412,8 @@ async function read(path, userId) {
   return JSON.parse(await store.read(path, userId));
 }
 async function save(path, userId, version, data) {
-  const key = userId + "/" + path;
-  const task = (writes.get(key) || Promise.resolve()).catch(() => {
+  const key2 = userId + "/" + path;
+  const task = (writes.get(key2) || Promise.resolve()).catch(() => {
   }).then(async () => {
     const previous = await read(path, userId);
     if (previous.version !== version) throw new Error(path === "models.json" ? "Model choices changed in another tab. Reopen Models by feature before editing." : "Save changed in another tab. Reopen this chat before editing.");
@@ -330,11 +422,11 @@ async function save(path, userId, version, data) {
     await store.move(path + ".tmp", path, userId);
     return next.version;
   });
-  writes.set(key, task);
+  writes.set(key2, task);
   try {
     return await task;
   } finally {
-    if (writes.get(key) === task) writes.delete(key);
+    if (writes.get(key2) === task) writes.delete(key2);
   }
 }
 async function owned(chatId, userId) {
@@ -505,15 +597,37 @@ async function request(req, userId, session) {
 }
 api.onFrontendMessage(async (msg, userId, session) => {
   if (!msg || !userId || !session) return;
+  if (msg.type === "delivered") return deliveries.ack(msg, userId, session);
+  if (msg.type === "resume") {
+    deliveries.resume(msg, userId, session);
+    for (const item of pending.values()) {
+      if (item.userId === userId && item.session === session && item.chatId === msg.chatId) item.resend();
+    }
+    return;
+  }
   if (msg.turnId) {
     const item = pending.get(msg.turnId);
     if (item && item.userId === userId && item.session === session && item.chatId === msg.chatId) {
       if (msg.ack) item.ack();
-      else item.finish(msg.result);
+      else {
+        item.finish(msg.result);
+        if (item.started) send({ type: "prepared", turnId: msg.turnId }, userId, session);
+      }
     }
     return;
   }
   if (!msg.id || !msg.method) return;
+  if (msg.recoverable === true) {
+    return deliveries.run(msg, userId, session, () => {
+      if (msg.preTurnId) {
+        const turn = pending.get(msg.preTurnId);
+        if (!turn?.started || turn.userId !== userId || turn.session !== session || turn.chatId !== msg.chatId) {
+          throw new Error("Preparation ended before the app reconnected.");
+        }
+      }
+      return request(msg, userId, session);
+    });
+  }
   try {
     const value = await request(msg, userId, session);
     send({ id: msg.id, value }, userId, session);
@@ -533,21 +647,24 @@ function prepare(ctx, signal) {
     };
     const stop = () => {
       finish(null);
-      send({ type: "cancel", turnId, chatId }, userId, session);
+      publish({ type: "cancel", turnId, chatId }, userId, session);
     };
     let started = false;
     let timer = setTimeout(() => finish(null), 8e3);
+    const resend = () => send(started ? { type: "prepare", turnId, chatId, generationType, dryRun, personaId, connectionId } : { type: "ready", turnId, chatId }, userId, session);
     const ack = () => {
       if (started) return;
       started = true;
       clearTimeout(timer);
       timer = setTimeout(stop, 109e3);
-      send({ type: "prepare", turnId, chatId, generationType, dryRun, personaId, connectionId }, userId, session);
+      resend();
     };
-    pending.set(turnId, { userId, session, chatId, finish, ack });
+    pending.set(turnId, { userId, session, chatId, finish, ack, resend, get started() {
+      return started;
+    } });
     signal?.addEventListener("abort", stop, { once: true });
     if (signal?.aborted) return stop();
-    send({ type: "ready", turnId, chatId }, userId, session);
+    resend();
   });
 }
 api.registerContextHandler(async (ctx, signal) => {
@@ -564,15 +681,15 @@ api.registerContextHandler(async (ctx, signal) => {
         content: text,
         metadata: { game_manager_round: round }
       });
-      send({ type: "quick", chatId: chat.id, id, text, round }, ctx.userId, ctx.frontendSessionId);
+      publish({ type: "quick", chatId: chat.id, id, text, round }, ctx.userId, ctx.frontendSessionId);
       return { ...ctx, cancelGeneration: true };
     }
   }
   const entry = { ...result, dryRun: !!ctx.dryRun };
-  const key = turnKey(ctx.chatId, entry.dryRun);
-  turns.set(key, entry);
+  const key2 = turnKey(ctx.chatId, entry.dryRun);
+  turns.set(key2, entry);
   setTimeout(() => {
-    if (turns.get(key) === entry) turns.delete(key);
+    if (turns.get(key2) === entry) turns.delete(key2);
   }, 6e4);
   return ctx;
 }, 50, { timeoutMs: 12e4 });
@@ -601,17 +718,19 @@ api.registerWorldInfoInterceptor((ctx) => {
   );
 });
 api.registerInterceptor(async (messages, ctx) => {
-  const key = turnKey(ctx.chatId, ctx.dryRun);
-  const turn = turns.get(key);
+  const key2 = turnKey(ctx.chatId, ctx.dryRun);
+  const turn = turns.get(key2);
   if (!turn) return messages;
-  turns.delete(key);
+  turns.delete(key2);
   return insertContext(messages, turn, ctx.generationType);
 }, 50);
-api.on("FRONTEND_SESSION_CLOSED", ({ frontendSessionId }) => {
-  for (const item of pending.values()) if (item.session === frontendSessionId) item.finish(null);
+api.on("FRONTEND_SESSION_CLOSED", ({ frontendSessionId }, userId) => {
+  for (const item of pending.values()) {
+    if ((!userId || item.userId === userId) && item.session === frontendSessionId && !item.started) item.finish(null);
+  }
 });
 api.on("GENERATION_ENDED", (event, userId) => {
   if (!userId || !event.frontendSessionId || !supported.has(event.generationType) || !event.messageId || event.error) return;
   const { generationId, chatId, messageId, generationType } = event;
-  send({ type: "post", generationId, chatId, messageId, generationType }, userId, event.frontendSessionId);
+  publish({ type: "post", generationId, chatId, messageId, generationType }, userId, event.frontendSessionId);
 });

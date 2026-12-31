@@ -1,3 +1,4 @@
+import { visualDelay } from "../../host/visualDelay.js";
 // Contest lifecycle + one round, RESOLVE -> COMMIT -> NARRATE
 // (plans/combat-modules.md 2, 3.9, 3.13). Runs inside the awaited
 // GENERATION_AFTER_COMMANDS handler, so the committed round reaches the SAME
@@ -388,7 +389,6 @@ export function replayContestRound(stored, userMsgId) {
     return true;
 }
 
-const wait = ms => new Promise(r => setTimeout(r, ms));
 // "Ask me": how long a mid-roll question waits before it auto-picks. The
 // story generation is on hold meanwhile (we are inside the awaited GAC).
 const CONTEST_ASK_MS = 20000;
@@ -599,7 +599,7 @@ export async function runContestTurn(action, plan, userMsgId, kind = "clash") {
             }
             bubble.startGroupRoll(g.index, die);
             playRoll(900);
-            await wait(900);
+            await visualDelay(900);
             bubble.resolveGroup(g.index, { name: g.outcome.name, face: g.outcome.face, icon: die.icon, card });
             playTierResult(g.outcome.name);
         };
@@ -648,7 +648,7 @@ export async function runContestTurn(action, plan, userMsgId, kind = "clash") {
 
         // Round notes that came after the first group (clocks, phases).
         bubble.setNotes(round.notes);
-        await wait(1200);
+        await visualDelay(1200);
         attachContestToMessage(userMsgId, chips, cards, die.icon);
         bubble.done(round.over ? "Contest over." : "Round resolved.");
         logDebug(`contest: round ${roundNo} committed — ${round.groups.length} group(s)${degraded ? " (degraded)" : ""}${round.over ? ", contest over" : ""}`);

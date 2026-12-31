@@ -5495,7 +5495,7 @@ var require_jquery = __commonJS({
             url = void 0;
           }
           options = options || {};
-          var transport, cacheURL, responseHeadersString, responseHeaders, timeoutTimer, urlAnchor, completed2, fireGlobals, i, uncached, s = jQuery.ajaxSetup({}, options), callbackContext = s.context || s, globalEventContext = s.context && (callbackContext.nodeType || callbackContext.jquery) ? jQuery(callbackContext) : jQuery.event, deferred = jQuery.Deferred(), completeDeferred = jQuery.Callbacks("once memory"), statusCode = s.statusCode || {}, requestHeaders = {}, requestHeadersNames = {}, strAbort = "canceled", jqXHR = {
+          var transport2, cacheURL, responseHeadersString, responseHeaders, timeoutTimer, urlAnchor, completed2, fireGlobals, i, uncached, s = jQuery.ajaxSetup({}, options), callbackContext = s.context || s, globalEventContext = s.context && (callbackContext.nodeType || callbackContext.jquery) ? jQuery(callbackContext) : jQuery.event, deferred = jQuery.Deferred(), completeDeferred = jQuery.Callbacks("once memory"), statusCode = s.statusCode || {}, requestHeaders = {}, requestHeadersNames = {}, strAbort = "canceled", jqXHR = {
             readyState: 0,
             // Builds headers hashtable if needed
             getResponseHeader: function(key) {
@@ -5547,8 +5547,8 @@ var require_jquery = __commonJS({
             // Cancel the request
             abort: function(statusText) {
               var finalText = statusText || strAbort;
-              if (transport) {
-                transport.abort(finalText);
+              if (transport2) {
+                transport2.abort(finalText);
               }
               done(0, finalText);
               return this;
@@ -5621,8 +5621,8 @@ var require_jquery = __commonJS({
           completeDeferred.add(s.complete);
           jqXHR.done(s.success);
           jqXHR.fail(s.error);
-          transport = inspectPrefiltersOrTransports(transports, s, options, jqXHR);
-          if (!transport) {
+          transport2 = inspectPrefiltersOrTransports(transports, s, options, jqXHR);
+          if (!transport2) {
             done(-1, "No Transport");
           } else {
             jqXHR.readyState = 1;
@@ -5639,7 +5639,7 @@ var require_jquery = __commonJS({
             }
             try {
               completed2 = false;
-              transport.send(requestHeaders, done);
+              transport2.send(requestHeaders, done);
             } catch (e) {
               if (completed2) {
                 throw e;
@@ -5656,7 +5656,7 @@ var require_jquery = __commonJS({
             if (timeoutTimer) {
               window2.clearTimeout(timeoutTimer);
             }
-            transport = void 0;
+            transport2 = void 0;
             responseHeadersString = headers || "";
             jqXHR.readyState = status > 0 ? 4 : 0;
             isSuccess = status >= 200 && status < 300 || status === 304;
@@ -6426,6 +6426,120 @@ function requestId(ctx) {
   }
   const words = globalThis.crypto.getRandomValues(new Uint32Array(4));
   return Array.from(words, (word) => word.toString(16).padStart(8, "0")).join("");
+}
+
+// host/delivery.js
+var RECOVERY_MS = 10 * 6e4;
+
+// host/transport.js
+var reads = /* @__PURE__ */ new Set(["scene", "load", "persona", "portraits", "portraitRead", "lore", "models"]);
+function transport(ctx, activeChat, page = document, view = window) {
+  const requests = /* @__PURE__ */ new Map();
+  const cleanup = [];
+  const send = (msg) => ctx.sendToBackend(msg);
+  let instance, paused = page.hidden, closed = false, pendingWake;
+  const sync = () => {
+    if (!closed) send({ type: "resume", ids: [...requests.keys()], chatId: activeChat() });
+  };
+  function reset(req) {
+    clearTimeout(req.timer);
+    if (paused) return;
+    req.timer = setTimeout(() => {
+      if (page.hidden) return pause();
+      sync();
+      req.timer = setTimeout(() => {
+        if (!requests.delete(req.packet.id)) return;
+        req.reject(new Error("Game Manager timed out waiting for " + req.packet.method + ". Check your connection."));
+      }, 6e3);
+    }, req.packet.method === "generate" ? 18e4 : 25e3);
+  }
+  function pause() {
+    paused = true;
+    clearTimeout(pendingWake);
+    for (const req of requests.values()) clearTimeout(req.timer);
+  }
+  function resume() {
+    if (closed || page.hidden) return;
+    if (paused) {
+      paused = false;
+      for (const req of requests.values()) reset(req);
+    }
+    clearTimeout(pendingWake);
+    pendingWake = setTimeout(sync, 150);
+  }
+  function listen(target, type, fn) {
+    target.addEventListener(type, fn);
+    cleanup.push(() => target.removeEventListener(type, fn));
+  }
+  listen(page, "visibilitychange", () => page.hidden ? pause() : resume());
+  listen(page, "freeze", pause);
+  listen(page, "resume", resume);
+  listen(view, "pagehide", pause);
+  for (const type of ["pageshow", "focus", "online"]) listen(view, type, resume);
+  listen(view, "lumiverse:android-app-state", (e) => {
+    if (e.detail?.state === "background") pause();
+    if (e.detail?.state === "active") resume();
+  });
+  cleanup.push(ctx.events.on("CONNECTED", (event) => {
+    if (event?.userId) {
+      clearTimeout(pendingWake);
+      sync();
+    }
+  }));
+  return {
+    call(chatId, method, data, onChunk, preTurnId) {
+      if (closed) return Promise.reject(new Error("Game Manager unloaded"));
+      const id = requestId(ctx);
+      const packet = { ...data, id, method, chatId, preTurnId, recoverable: true };
+      return new Promise((resolve, reject) => {
+        const req = { resolve, reject, packet, onChunk, text: "", instance, created: Date.now() };
+        requests.set(id, req);
+        reset(req);
+        try {
+          send(packet);
+        } catch (error) {
+          requests.delete(id);
+          clearTimeout(req.timer);
+          reject(error);
+        }
+      });
+    },
+    receive(msg) {
+      const req = requests.get(msg.id);
+      if (!req) return;
+      if (msg.type === "missing") {
+        const age = Date.now() - req.created;
+        const active = req.packet.method !== "generate" || req.packet.chatId === activeChat();
+        if (reads.has(req.packet.method) || active && req.instance && req.instance === msg.instance && age >= 0 && age < RECOVERY_MS - 3e4 && !req.text) {
+          send(req.packet);
+          return;
+        }
+        msg = { id: msg.id, error: "Connection lost. Couldn’t confirm the result. Check your sheet before trying again." };
+      }
+      if (msg.chunk != null) {
+        reset(req);
+        req.text += msg.chunk;
+        req.onChunk?.(req.text);
+        return;
+      }
+      if (msg.instance) instance = msg.instance;
+      requests.delete(msg.id);
+      clearTimeout(req.timer);
+      if (msg.error) req.reject(new Error(msg.error));
+      else req.resolve(msg.value);
+      if (msg.instance) send({ type: "delivered", id: msg.id });
+    },
+    destroy() {
+      closed = true;
+      clearTimeout(pendingWake);
+      for (const dispose of cleanup) dispose?.();
+      for (const req of requests.values()) {
+        clearTimeout(req.timer);
+        req.reject(new Error("Game Manager unloaded"));
+      }
+      requests.clear();
+    }
+  };
 }
 
 // host/models.js
@@ -19281,6 +19395,20 @@ ${wish}`);
     init_connectionService();
     init_loreContext();
     init_scenarioBrief();
+    function visualDelay(ms, page = globalThis.document) {
+      if (!page?.addEventListener || page.hidden) return Promise.resolve();
+      return new Promise((resolve) => {
+        const finish = () => {
+          clearTimeout(timer2);
+          page.removeEventListener("visibilitychange", finish);
+          page.removeEventListener("freeze", finish);
+          resolve();
+        };
+        const timer2 = setTimeout(finish, ms);
+        page.addEventListener("visibilitychange", finish);
+        page.addEventListener("freeze", finish);
+      });
+    }
     init_context();
     init_features();
     init_debug();
@@ -21835,7 +21963,6 @@ ${rendered2}
       _lastLedger = { userMsgId: Number(userMsgId), post: stored.degraded ? "" : String(stored.post || "") };
       return true;
     }
-    var wait = (ms) => new Promise((r) => setTimeout(r, ms));
     var CONTEST_ASK_MS = 2e4;
     function activeContestKind() {
       const c = stateManager.getData().contest;
@@ -21998,7 +22125,7 @@ ${rendered2}
           }
           bubble.startGroupRoll(g.index, die);
           playRoll(900);
-          await wait(900);
+          await visualDelay(900);
           bubble.resolveGroup(g.index, { name: g.outcome.name, face: g.outcome.face, icon: die.icon, card });
           playTierResult(g.outcome.name);
         };
@@ -22043,7 +22170,7 @@ ${rendered2}
         _lastLedger = { userMsgId: Number(userMsgId), post: degraded ? "" : post };
         if (story) queueHigh(story);
         bubble.setNotes(round.notes);
-        await wait(1200);
+        await visualDelay(1200);
         attachContestToMessage(userMsgId, chips, cards, die.icon);
         bubble.done(round.over ? "Contest over." : "Round resolved.");
         logDebug(`contest: round ${roundNo} committed — ${round.groups.length} group(s)${degraded ? " (degraded)" : ""}${round.over ? ", contest over" : ""}`);
@@ -26342,7 +26469,7 @@ ${rendered2}
         const rollMs = Math.max(300, Math.round((Number(s.roll_duration) || 1600) + (Math.random() * 400 - 200)));
         bubble.startRoll();
         playRoll(rollMs);
-        await new Promise((r) => setTimeout(r, rollMs));
+        await visualDelay(rollMs);
         bubble.resolve(winner);
         playTierResult(winner.name);
         captureSnapshot(mesId);
@@ -26866,14 +26993,14 @@ ${lines.join("\n")}
           } else {
             bubble.startGroupRoll(i);
             playRoll(900);
-            await new Promise((r) => setTimeout(r, 900));
+            await visualDelay(900);
             winner = weightedRoll(groups[i].tiers);
           }
           winners.push(winner);
           bubble.resolveGroup(i, winner);
           playTierResult(winner.name);
         }
-        await new Promise((r) => setTimeout(r, 1600));
+        await visualDelay(1600);
         captureSnapshot(mesId);
         storeMessageData(mesId, "gm_combat", {
           groups: groups.map((g) => ({
@@ -33982,7 +34109,7 @@ function makeToasts(root) {
 // frontend.js
 function setup(ctx) {
   const cleanups = [];
-  const requests = /* @__PURE__ */ new Map();
+  const preparations = /* @__PURE__ */ new Map();
   const received = /* @__PURE__ */ new Set();
   const tools = (0, import_jquery.default)('<span id="gm_tools"><button type="button" id="gm_toggle" title="Game Manager" aria-label="Game Manager"><i class="fa-solid fa-dice-d20"></i></button><span id="gm_tools_anchor"></span></span>');
   const root = (0, import_jquery.default)('<div id="gm_host"></div>').appendTo(document.body);
@@ -33999,20 +34126,13 @@ function setup(ctx) {
   const toggle = ctx.ui.registerInputBarAction({ id: "gm_panel", label: "Game Manager" });
   const configure = ctx.ui.registerInputBarAction({ id: "gm_settings", label: "Game Manager settings" });
   let current, closing = false, switching = Promise.resolve();
-  function rpc(chatId, method, data, onChunk) {
-    const id = requestId(ctx);
+  const channel = transport(ctx, () => current?.chatId);
+  function rpc(chatId, method, data, onChunk, preTurnId) {
     if (method === "models" || method === "saveModels") {
       const list = ctx.state.get("connections.profiles");
       if (Array.isArray(list)) data = { ...data, profileIds: list.map((p) => p.id) };
     }
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        requests.delete(id);
-        reject(new Error("Game Manager timed out waiting for " + method + ". Check Spindle permissions and connection."));
-      }, method === "generate" ? 18e4 : 25e3);
-      requests.set(id, { resolve, reject, timer, onChunk, text: "" });
-      ctx.sendToBackend({ id, method, chatId, ...data });
-    });
+    return channel.call(chatId, method, data, onChunk, preTurnId);
   }
   const activeConnection = () => ctx.connections?.getActive?.()?.activeProfileId ?? ctx.state.get("connections.active")?.activeProfileId;
   const models = modelPicker(import_jquery.default, rpc, activeConnection, toast);
@@ -34021,7 +34141,7 @@ function setup(ctx) {
   cleanups.push(modelAction.onClick(models.open));
   function session(chatId) {
     const dirty = /* @__PURE__ */ new Set();
-    let busy = false;
+    let busy = false, preparing;
     let game, timer, saving = Promise.resolve(), actions = Promise.resolve(), active = true;
     const host = {
       chatId,
@@ -34036,7 +34156,7 @@ function setup(ctx) {
         if (method === "load" || method === "scene") {
           data = { ...data, personaId: data?.personaId || ctx.state.get("persona.activeId") };
         }
-        return rpc(chatId, method, data, onChunk);
+        return rpc(chatId, method, data, onChunk, preparing);
       },
       async replace(manager) {
         if (busy) throw new Error("Wait until the current turn finishes.");
@@ -34056,7 +34176,7 @@ function setup(ctx) {
         if (!busy) timer = setTimeout(() => flush().catch(report), 180);
       }
     };
-    function flush() {
+    function flush(preTurnId) {
       clearTimeout(timer);
       if (!dirty.size || !game) return saving;
       const updates = [...dirty].map((kind) => [kind, structuredClone(game.snapshot(kind))]);
@@ -34066,7 +34186,7 @@ function setup(ctx) {
         for (const [method, data] of updates) {
           const state = method === "save" ? host.loaded.game : host.loaded.settings;
           try {
-            state.version = await rpc(chatId, method, { data, version: state.version });
+            state.version = await rpc(chatId, method, { data, version: state.version }, void 0, preTurnId);
           } catch (error) {
             for (const [kind] of updates) dirty.add(kind);
             throw error;
@@ -34083,17 +34203,19 @@ function setup(ctx) {
         const $ = (...args) => active ? (0, import_jquery.default)(...args) : (0, import_jquery.default)();
         game = await createGame(host, $, toast);
       },
-      run(fn) {
+      run(fn, preTurnId) {
         const next = actions.then(async () => {
           if (!game || !active) return;
           await flush();
           if (!active) return;
           busy = true;
+          preparing = preTurnId;
           try {
             return await fn(game);
           } finally {
             busy = false;
-            if (active) await flush();
+            preparing = void 0;
+            if (active) await flush(preTurnId);
           }
         });
         actions = next.catch(() => {
@@ -34115,6 +34237,12 @@ function setup(ctx) {
     if (closing) return;
     clear();
     const old = current;
+    for (const turn of preparations.values()) {
+      if (turn.owner === old) {
+        turn.owner = null;
+        turn.run = Promise.resolve(null);
+      }
+    }
     current = chatId ? session(chatId) : null;
     const selected = current;
     const stopped = Promise.all([switching, old?.stop(discard)]);
@@ -34151,49 +34279,59 @@ function setup(ctx) {
   tools.find("#gm_toggle").on("click", () => open(false).catch(report));
   cleanups.push(toggle.onClick(() => open(false).catch(report)), configure.onClick(() => open(true).catch(report)));
   async function handle(msg) {
+    if (msg.ticket) ctx.sendToBackend({ type: "delivered", ticket: msg.ticket });
     if (msg.type === "ready") {
       const ack = !closing && current?.chatId === msg.chatId;
       ctx.sendToBackend({ turnId: msg.turnId, chatId: msg.chatId, ack });
       return;
     }
-    if (msg.type === "prepare") {
-      let result = null;
-      try {
-        if (current?.chatId === msg.chatId) {
-          await switching;
-          if (current?.chatId === msg.chatId) result = await current.run((g) => g.prepare(msg));
-        }
-      } finally {
-        if (!closing) ctx.sendToBackend({ turnId: msg.turnId, chatId: msg.chatId, result });
-      }
+    if (msg.type === "prepared") {
+      preparations.delete(msg.turnId);
       return;
     }
-    if (msg.type === "cancel" && current?.chatId === msg.chatId) {
-      select(msg.chatId, true);
+    if (msg.type === "prepare") {
+      let turn = preparations.get(msg.turnId);
+      if (!turn) {
+        const owner = current;
+        const run = switching.then(() => {
+          if (owner && owner === current && owner.chatId === msg.chatId) {
+            return owner.run((g) => g.prepare(msg), msg.turnId);
+          }
+        }).catch((err) => {
+          if (owner === current) report(err);
+          return null;
+        });
+        turn = { owner, run };
+        preparations.set(msg.turnId, turn);
+        if (preparations.size > 12) preparations.delete(preparations.keys().next().value);
+      }
+      const result = await turn.run;
+      if (!closing && preparations.has(msg.turnId)) ctx.sendToBackend({
+        turnId: msg.turnId,
+        chatId: msg.chatId,
+        result: current === turn.owner ? result : null
+      });
+      return;
+    }
+    if (msg.type === "cancel") {
+      const turn = preparations.get(msg.turnId);
+      preparations.delete(msg.turnId);
+      if (turn && turn.owner === current && current?.chatId === msg.chatId) select(msg.chatId, true);
       return;
     }
     if (msg.type === "post" || msg.type === "quick") {
       if (msg.chatId !== current?.chatId) return;
-      if (msg.generationId) {
-        if (received.has(msg.generationId)) return;
-        received.add(msg.generationId);
+      const eventId = msg.generationId || msg.ticket;
+      if (eventId) {
+        if (received.has(eventId)) return;
+        received.add(eventId);
         if (received.size > 100) received.delete(received.values().next().value);
       }
       await switching;
       if (msg.chatId === current?.chatId) await current.run((g) => g[msg.type](msg));
       return;
     }
-    const req = requests.get(msg.id);
-    if (!req) return;
-    if (msg.chunk != null) {
-      req.text += msg.chunk;
-      req.onChunk?.(req.text);
-      return;
-    }
-    requests.delete(msg.id);
-    clearTimeout(req.timer);
-    if (msg.error) req.reject(new Error(msg.error));
-    else req.resolve(msg.value);
+    channel.receive(msg);
   }
   cleanups.push(ctx.onBackendMessage((msg) => {
     if (msg) handle(msg).catch(report);
@@ -34228,11 +34366,8 @@ function setup(ctx) {
     tools.remove();
     root.remove();
     notices.remove();
-    for (const req of requests.values()) {
-      clearTimeout(req.timer);
-      req.reject(new Error("Game Manager unloaded"));
-    }
-    requests.clear();
+    preparations.clear();
+    channel.destroy();
   };
 }
 export {

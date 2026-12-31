@@ -1,6 +1,6 @@
 # Game Manager for Lumiverse
 
-Game Manager 0.3.1 ports [Game Manager 1.75 for SillyTavern](https://github.com/closuretxt/game-manager-st/tree/b29e92009445129840712eab5b5b44c13c4fda81) to Lumiverse with Spindle. Run a campaign with a party, roster, inventory, shared resources, progression, skill trees, bonds, a world clock and contests. Import a campaign or start one in a chat.
+Game Manager 0.3.2 ports [Game Manager 1.75 for SillyTavern](https://github.com/closuretxt/game-manager-st/tree/b29e92009445129840712eab5b5b44c13c4fda81) to Lumiverse with Spindle. Run a campaign with a party, roster, inventory, shared resources, progression, skill trees, bonds, a world clock and contests. Import a campaign or start one in a chat.
 
 **Upgrading** — Use **Update** on the existing Git installation in Spindle, then reload the browser tab. Local ZIP users can replace the files inside `extensions/game_manager/repo/` and restart Lumiverse. Keep your extension data. Existing saves and model selections carry over. If the frontend UUID check prevented installation, retry the Git URL below.
 
@@ -22,7 +22,7 @@ The prebuilt extension is at the repository root. No build or changes to Lumiver
 
 If **Install from Source** says `could not read Username` and `terminal prompts disabled`, check that the URL above points to a public repository. Android’s bundled Git client cannot prompt for sign-in. Logging in with the phone's browser will let you download a file, but the Git client runs separately. Avoid embedding a GitHub token in the URL because Git can store it on disk.
 
-**Use this device** users with a debuggable Android build can [download the Android installation kit](https://github.com/karlosfes/game-manager-lumiverse/raw/refs/heads/main/downloads/Game-Manager-Android.zip). [Follow the USB instructions](docs/android-install.md) on a trusted computer with Python and Android Platform-Tools. The [installer source](downloads/install-android.py) copies the verified 0.3.1 package only for a first install. Then use **Spindle → Extensions → Add Extension → Import Local**. This button scans the server's app directory, so selecting an archive in the phone's Downloads folder is insufficient.
+**Use this device** users with a debuggable Android build can [download the Android installation kit](https://github.com/karlosfes/game-manager-lumiverse/raw/refs/heads/main/downloads/Game-Manager-Android.zip). [Follow the USB instructions](docs/android-install.md) on a trusted computer with Python and Android Platform-Tools. The [installer source](downloads/install-android.py) copies the verified 0.3.2 package only for a first install. Then use **Spindle → Extensions → Add Extension → Import Local**. This button scans the server's app directory, so selecting an archive in the phone's Downloads folder is insufficient.
 
 If your app connects to a separate Lumiverse server, use the following steps on that server. For a public repository, Install from Source can clone without GitHub credentials.
 
@@ -102,7 +102,8 @@ Model requests can include recent messages and game data. Depending on the actio
 
 ## Compatibility and limits
 
-- The game engine runs in the main browser document selected by Lumiverse. Keep that tab active. Headless generations, a suspended mobile browser, or changing chats during processing can skip tracking. The pre-turn hook has a two-minute time limit. A timeout can allow narration to proceed without that turn's results.
+- **Switching apps** can disconnect the phone screen while Lumiverse continues generating. Return to the same chat and let it reconnect. Game Manager checks for missed replies and tracking events before repeating any work. The Spindle worker keeps up to 32 unacknowledged replies and 32 events per document in memory for up to ten minutes after completion. An acknowledgement releases the reply contents.
+- **Before narration**, Lumiverse allows up to two minutes for the context handler. A longer interruption can let the story proceed without that turn's checks. Switching chats, closing or reloading the page, an Android process restart, or restarting the worker can interrupt recovery. Headless generations can skip tracking. Provider timeouts still apply.
 - **Deep context** filters named outlets by default. Users upgrading from 0.1.x keep filtering by book name until they choose outlets in Custom instructions. Lore activation uses the saved conversation. Additional wizard text alone cannot trigger a book. See the [party lore behavior](docs/features.md#world-books) for ordering differences between host versions.
 - Lumiverse connections and macros belong to its own server. Recreate any SillyTavern profile selections, then review custom prompt instructions. The Fight shortcut can still prepare a narrated contest move in the composer.
 - The automated suite runs the tracker, game rules and a mock Spindle host. [Browser checks](docs/automation.md) used SillyTavern 1.20.2, Lumiverse 1.3.0, Chromium and local OpenAI-compatible test providers. They covered model selection, setup, separate router and tracker calls, dice, skill-tree generation, a Quick Battle round, macros, lore, prompt preview, reload, regeneration, swipe, deletion rollback, hotbar insertion and save transfer. Real-provider output quality, group chats and every combination of contest rules remain unverified.

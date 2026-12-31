@@ -1,3 +1,4 @@
+import { visualDelay } from "../host/visualDelay.js";
 // DICE ENGINE — the pre-master pass that judges player actions outside of
 // formal combat clashes. It receives the tracked party sheets (skills,
 // statuses, and when available resources/attributes/passives), the recent
@@ -268,7 +269,7 @@ export async function rollDice(playerAction, mesId, { title = null } = {}) {
         const rollMs = Math.max(300, Math.round((Number(s.roll_duration) || 1600) + (Math.random() * 400 - 200)));
         bubble.startRoll(); // slot-machine sweep across the streamed tiers
         playRoll(rollMs); // tumbling dice while the animation breathes
-        await new Promise(r => setTimeout(r, rollMs)); // let the animation breathe
+        await visualDelay(rollMs); // let the animation breathe
         bubble.resolve(winner);
         playTierResult(winner.name);
 

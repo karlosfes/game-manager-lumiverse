@@ -1,5 +1,5 @@
 import { bindViewport } from "./host/viewport.js";
-import { requestId } from "./host/requestId.js";
+import { transport } from "./host/transport.js";
 import { modelPicker } from "./ui/modelPicker.js";
 import jq from "jquery";
 import { createGame } from "game-factory";
@@ -9,7 +9,7 @@ import { makeToasts } from "./ui/feedback.js";
 
 export function setup(ctx) {
     const cleanups = [];
-    const requests = new Map();
+    const preparations = new Map();
     const received = new Set();
     const tools = jq('<span id="gm_tools"><button type="button" id="gm_toggle" title="Game Manager" aria-label="Game Manager"><i class="fa-solid fa-dice-d20"></i></button><span id="gm_tools_anchor"></span></span>');
     const root = jq('<div id="gm_host"></div>').appendTo(document.body);
@@ -27,22 +27,15 @@ export function setup(ctx) {
     const configure = ctx.ui.registerInputBarAction({ id: "gm_settings", label: "Game Manager settings" });
     let current, closing = false, switching = Promise.resolve();
 
-    function rpc(chatId, method, data, onChunk) {
-        const id = requestId(ctx);
+    const channel = transport(ctx,()=>current?.chatId);
+    function rpc(chatId, method, data, onChunk, preTurnId) {
         // The worker list is paged at 100. Send only IDs of other profiles
         // visible in this session. The worker rechecks every ID with Spindle.
         if (method === "models" || method === "saveModels") {
             const list = ctx.state.get("connections.profiles");
             if (Array.isArray(list)) data = { ...data, profileIds: list.map(p => p.id) };
         }
-        return new Promise((resolve, reject) => {
-            const timer = setTimeout(() => {
-                requests.delete(id);
-                reject(new Error("Game Manager timed out waiting for " + method + ". Check Spindle permissions and connection."));
-            }, method === "generate" ? 180000 : 25000);
-            requests.set(id, { resolve, reject, timer, onChunk, text: "" });
-            ctx.sendToBackend({ id, method, chatId, ...data });
-        });
+        return channel.call(chatId,method,data,onChunk,preTurnId);
     }
 
     const activeConnection = () => ctx.connections?.getActive?.()?.activeProfileId ?? ctx.state.get("connections.active")?.activeProfileId;
@@ -52,7 +45,7 @@ export function setup(ctx) {
     cleanups.push(modelAction.onClick(models.open));
     function session(chatId) {
         const dirty = new Set();
-        let busy = false;
+        let busy = false, preparing;
         let game, timer, saving = Promise.resolve(), actions = Promise.resolve(), active = true;
         const host = {
             chatId, dom: ctx.dom, alive: () => active,
@@ -64,7 +57,7 @@ export function setup(ctx) {
                 if (method === "load" || method === "scene") {
                     data = { ...data, personaId: data?.personaId || ctx.state.get("persona.activeId") };
                 }
-                return rpc(chatId, method, data, onChunk);
+                return rpc(chatId, method, data, onChunk,preparing);
             },
             async replace(manager) {
                 if (busy) throw new Error("Wait until the current turn finishes.");
@@ -84,7 +77,7 @@ export function setup(ctx) {
                 if (!busy) timer = setTimeout(() => flush().catch(report), 180);
             }
         };
-        function flush() {
+        function flush(preTurnId) {
             clearTimeout(timer);
             if (!dirty.size || !game) return saving;
             const updates = [...dirty].map(kind => [kind, structuredClone(game.snapshot(kind))]);
@@ -93,7 +86,7 @@ export function setup(ctx) {
                 for (const [method, data] of updates) {
                     const state = method === "save" ? host.loaded.game : host.loaded.settings;
                     try {
-                        state.version = await rpc(chatId, method, { data, version: state.version });
+                        state.version = await rpc(chatId, method, { data, version: state.version },undefined,preTurnId);
                     } catch (error) {
                         for (const [kind] of updates) dirty.add(kind);
                         throw error;
@@ -111,17 +104,19 @@ export function setup(ctx) {
                 const $ = (...args) => active ? jq(...args) : jq();
                 game = await createGame(host, $, toast);
             },
-            run(fn) {
+            run(fn,preTurnId) {
                 const next = actions.then(async () => {
                     if (!game || !active) return;
                     await flush();
                     if (!active) return;
                     busy = true;
+                    preparing = preTurnId;
                     try {
                         return await fn(game);
                     } finally {
                         busy = false;
-                        if (active) await flush();
+                        preparing = undefined;
+                        if (active) await flush(preTurnId);
                     }
                 });
                 actions = next.catch(() => {});
@@ -143,6 +138,13 @@ export function setup(ctx) {
         if (closing) return;
         clear();
         const old = current;
+        // Never retain an old chat or re-run its preparation after switching.
+        for (const turn of preparations.values()) {
+            if (turn.owner === old) {
+                turn.owner = null;
+                turn.run = Promise.resolve(null);
+            }
+        }
         current = chatId ? session(chatId) : null;
         const selected = current;
         const stopped = Promise.all([switching, old?.stop(discard)]);
@@ -180,49 +182,56 @@ export function setup(ctx) {
     cleanups.push(toggle.onClick(() => open(false).catch(report)), configure.onClick(() => open(true).catch(report)));
 
     async function handle(msg) {
+        if (msg.ticket) ctx.sendToBackend({type:"delivered",ticket:msg.ticket});
         if (msg.type === "ready") {
             const ack = !closing && current?.chatId === msg.chatId;
             ctx.sendToBackend({ turnId: msg.turnId, chatId: msg.chatId, ack });
             return;
         }
-        if (msg.type === "prepare") {
-            let result = null;
-            try {
-                if (current?.chatId === msg.chatId) {
-                    await switching;
-                    if (current?.chatId === msg.chatId) result = await current.run(g => g.prepare(msg));
-                }
-            } finally {
-                if (!closing) ctx.sendToBackend({ turnId: msg.turnId, chatId: msg.chatId, result });
-            }
+        if (msg.type === "prepared") {
+            preparations.delete(msg.turnId);
             return;
         }
-        if (msg.type === "cancel" && current?.chatId === msg.chatId) {
-            select(msg.chatId, true);
+        if (msg.type === "prepare") {
+            // A resume can also mean the worker missed our answer. A replay
+            // must use the same outcome, never a second roll or model call.
+            let turn = preparations.get(msg.turnId);
+            if (!turn) {
+                const owner = current;
+                const run = switching.then(() => {
+                    if (owner && owner === current && owner.chatId === msg.chatId) {
+                        return owner.run(g=>g.prepare(msg),msg.turnId);
+                    }
+                }).catch(err=>{ if (owner === current) report(err); return null; });
+                turn = {owner,run};
+                preparations.set(msg.turnId,turn);
+                if (preparations.size > 12) preparations.delete(preparations.keys().next().value);
+            }
+            const result = await turn.run;
+            if (!closing && preparations.has(msg.turnId)) ctx.sendToBackend({
+                turnId:msg.turnId, chatId:msg.chatId, result:current === turn.owner ? result : null
+            });
+            return;
+        }
+        if (msg.type === "cancel") {
+            const turn = preparations.get(msg.turnId);
+            preparations.delete(msg.turnId);
+            if (turn && turn.owner === current && current?.chatId === msg.chatId) select(msg.chatId,true);
             return;
         }
         if (msg.type === "post" || msg.type === "quick") {
             if (msg.chatId !== current?.chatId) return;
-            if (msg.generationId) {
-                if (received.has(msg.generationId)) return;
-                received.add(msg.generationId);
+            const eventId = msg.generationId || msg.ticket;
+            if (eventId) {
+                if (received.has(eventId)) return;
+                received.add(eventId);
                 if (received.size > 100) received.delete(received.values().next().value);
             }
             await switching;
             if (msg.chatId === current?.chatId) await current.run(g => g[msg.type](msg));
             return;
         }
-        const req = requests.get(msg.id);
-        if (!req) return;
-        if (msg.chunk != null) {
-            req.text += msg.chunk;
-            req.onChunk?.(req.text);
-            return;
-        }
-        requests.delete(msg.id);
-        clearTimeout(req.timer);
-        if (msg.error) req.reject(new Error(msg.error));
-        else req.resolve(msg.value);
+        channel.receive(msg);
     }
 
     cleanups.push(ctx.onBackendMessage(msg => { if (msg) handle(msg).catch(report); }));
@@ -256,10 +265,7 @@ export function setup(ctx) {
         tools.remove();
         root.remove();
         notices.remove();
-        for (const req of requests.values()) {
-            clearTimeout(req.timer);
-            req.reject(new Error("Game Manager unloaded"));
-        }
-        requests.clear();
+        preparations.clear();
+        channel.destroy();
     };
 }

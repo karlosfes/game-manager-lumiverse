@@ -1,6 +1,7 @@
 // Spindle runs this file in Bun. Chat state lives outside chat transcripts.
 // Every request for a transcript first checks the authenticated chat owner.
 import { summaries, legacyChoices, validateChoices, planGeneration, mergeReplies, restrictPrompt } from "./host/models.js";
+import { deliveryStore } from "./host/delivery.js";
 import { checkModelReply } from "./host/reply.js";
 import { insertContext } from "./host/prompt.js";
 import { forTurn } from "./host/turns.js";
@@ -16,6 +17,8 @@ const supported = new Set(["normal", "continue", "regenerate", "swipe"]);
 const safeId = id => typeof id === "string" && /^[a-zA-Z0-9_-]{1,150}$/.test(id);
 const send = (payload, userId, frontendSessionId) =>
     api.sendToFrontend(payload, userId, { frontendSessionId });
+const deliveries = deliveryStore(send,crypto.randomUUID());
+const publish = (payload,user,session) => deliveries.event(payload,user,session,crypto.randomUUID());
 const store = api.userStorage;
 const pathFor = id => "chats/" + id + ".json";
 
@@ -209,15 +212,37 @@ async function request(req, userId, session) {
 
 api.onFrontendMessage(async (msg, userId, session) => {
     if (!msg || !userId || !session) return;
+    if (msg.type === "delivered") return deliveries.ack(msg,userId,session);
+    if (msg.type === "resume") {
+        deliveries.resume(msg,userId,session);
+        for (const item of pending.values()) {
+            if (item.userId === userId && item.session === session && item.chatId === msg.chatId) item.resend();
+        }
+        return;
+    }
     if (msg.turnId) {
         const item = pending.get(msg.turnId);
         if (item && item.userId === userId && item.session === session && item.chatId === msg.chatId) {
             if (msg.ack) item.ack();
-            else item.finish(msg.result);
+            else {
+                item.finish(msg.result);
+                if (item.started) send({type:"prepared",turnId:msg.turnId},userId,session);
+            }
         }
         return;
     }
     if (!msg.id || !msg.method) return;
+    if (msg.recoverable === true) {
+        return deliveries.run(msg,userId,session,() => {
+            if (msg.preTurnId) {
+                const turn = pending.get(msg.preTurnId);
+                if (!turn?.started || turn.userId !== userId || turn.session !== session || turn.chatId !== msg.chatId) {
+                    throw new Error("Preparation ended before the app reconnected.");
+                }
+            }
+            return request(msg,userId,session);
+        });
+    }
     try {
         const value = await request(msg, userId, session);
         send({ id: msg.id, value }, userId, session);
@@ -238,24 +263,27 @@ function prepare(ctx, signal) {
         };
         const stop = () => {
             finish(null);
-            send({ type: "cancel", turnId, chatId }, userId, session);
+            publish({ type: "cancel", turnId, chatId }, userId, session);
         };
         // A busy or resuming WebView can take several seconds to reply.
         // Ask for readiness first. Only a still-live turn may start paid work.
         let started = false;
         let timer = setTimeout(() => finish(null), 8000);
+        const resend = () => send(started
+            ? { type: "prepare", turnId, chatId, generationType, dryRun, personaId, connectionId }
+            : { type: "ready", turnId, chatId }, userId, session);
         const ack = () => {
             if (started) return;
             started = true;
             clearTimeout(timer);
             // Keep both waits together inside Spindle's 120s hook budget.
             timer = setTimeout(stop, 109000);
-            send({ type: "prepare", turnId, chatId, generationType, dryRun, personaId, connectionId }, userId, session);
+            resend();
         };
-        pending.set(turnId, { userId, session, chatId, finish, ack });
+        pending.set(turnId, { userId, session, chatId, finish, ack, resend, get started() { return started; } });
         signal?.addEventListener("abort", stop, { once: true });
         if (signal?.aborted) return stop();
-        send({ type: "ready", turnId, chatId }, userId, session);
+        resend();
     });
 }
 
@@ -273,7 +301,7 @@ api.registerContextHandler(async (ctx, signal) => {
             const { id } = await api.chat.appendMessage(chat.id, {
                 role: "assistant", content: text, metadata: { game_manager_round: round }
             });
-            send({ type: "quick", chatId: chat.id, id, text, round }, ctx.userId, ctx.frontendSessionId);
+            publish({ type: "quick", chatId: chat.id, id, text, round }, ctx.userId, ctx.frontendSessionId);
             return { ...ctx, cancelGeneration: true };
         }
     }
@@ -314,11 +342,16 @@ api.registerInterceptor(async (messages, ctx) => {
     return insertContext(messages, turn, ctx.generationType);
 }, 50);
 
-api.on("FRONTEND_SESSION_CLOSED", ({ frontendSessionId }) => {
-    for (const item of pending.values()) if (item.session === frontendSessionId) item.finish(null);
+api.on("FRONTEND_SESSION_CLOSED", ({ frontendSessionId }, userId) => {
+    // The host also emits this for a transient transport loss. Once the
+    // frontend has started a turn, let it reconnect within the original
+    // deadline. Never start work for an unacknowledged, closed document.
+    for (const item of pending.values()) {
+        if ((!userId || item.userId === userId) && item.session === frontendSessionId && !item.started) item.finish(null);
+    }
 });
 api.on("GENERATION_ENDED", (event, userId) => {
     if (!userId || !event.frontendSessionId || !supported.has(event.generationType) || !event.messageId || event.error) return;
     const { generationId, chatId, messageId, generationType } = event;
-    send({ type: "post", generationId, chatId, messageId, generationType }, userId, event.frontendSessionId);
+    publish({ type: "post", generationId, chatId, messageId, generationType }, userId, event.frontendSessionId);
 });

@@ -1,3 +1,4 @@
+import { visualDelay } from "../host/visualDelay.js";
 // Combat Mode (Text) orchestrator.
 // Consumes the pre-pass plan's <combat/> judgment and runs the full opposed
 // resolution inside the awaited GENERATION_AFTER_COMMANDS handler:
@@ -244,14 +245,14 @@ export async function runCombatTurn(action, plan, mesId) {
             } else {
                 bubble.startGroupRoll(i);
                 playRoll(900); // tumbling dice while the slot-machine sweeps
-                await new Promise(r => setTimeout(r, 900)); // let the animation breathe
+                await visualDelay(900); // let the animation breathe
                 winner = weightedRoll(groups[i].tiers);
             }
             winners.push(winner);
             bubble.resolveGroup(i, winner);
             playTierResult(winner.name);
         }
-        await new Promise(r => setTimeout(r, 1600));
+        await visualDelay(1600);
 
         // Permanent record: DOM-only tag on the message + high-priority
         // injection. The message text itself is NEVER edited. The round data
