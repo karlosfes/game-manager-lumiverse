@@ -81,7 +81,9 @@ export function deliveryStore(send, instance) {
         },
         resume(msg,user,session) {
             for (const event of events.values()) {
-                if (event.user === user && event.session === session) deliver(event);
+                if (event.user !== user || event.session !== session) continue;
+                if (event.reply.type === "processed") send({...event.reply,replayed:true},user,session);
+                else deliver(event);
             }
             if (!Array.isArray(msg.ids)) return;
             for (const id of msg.ids.slice(0,128)) {

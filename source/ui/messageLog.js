@@ -25,6 +25,15 @@ export function beginMessageLog(mesId) {
 
 // Notification HTML (built from escaped values + highlight spans) -> tokens.
 export function tokenize(html) {
+    if (typeof DOMParser === "undefined") {
+        // Notification fragments contain escaped text and flat highlight spans.
+        const parts = String(html).split(/(<span class="gm_n_[a-z]+">.*?<\/span>)/gs);
+        return parts.filter(Boolean).map(part => {
+            const m = part.match(/^<span class="(gm_n_[a-z]+)">(.*?)<\/span>$/s);
+            const t = (m ? m[2] : part).replace(/&quot;/g,'"').replace(/&lt;/g,"<").replace(/&gt;/g,">").replace(/&amp;/g,"&");
+            return m && HL_CLASSES.has(m[1]) ? {c:m[1],t} : {t};
+        });
+    }
     const doc = new DOMParser().parseFromString(`<div>${html}</div>`, "text/html");
     const tokens = [];
     for (const node of doc.body.firstChild?.childNodes || []) {
@@ -88,7 +97,7 @@ export function renderInto(mesEl, msg) {
     const existing = mesEl.querySelector(".gm_msg_log");
     const swipe = String(msg?.swipe_id ?? 0);
     const lines = attachOn() && !msg?.is_user ? msg?.gm_log?.[swipe] : null;
-    const key = lines?.length ? `${swipe}:${lines.length}:${JSON.stringify(lines).length}` : "";
+    const key = lines?.length ? `${swipe}:${JSON.stringify(lines)}` : "";
     if (existing && existing.dataset.key === key) return;
     const wasOpen = !!existing?.open;
     existing?.remove();

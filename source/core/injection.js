@@ -435,3 +435,9 @@ export function getLastInjections() {
 export function hadCombatThisTurn() {
     return _lastHigh.includes("<combat_round");
 }
+// Keep the post-pass and the next turn aligned across worker instances.
+export function injectionRecord() { return {high:_lastHigh,low:_lastLow}; }
+export function restoreInjectionRecord(record) {
+    _lastHigh = typeof record?.high === "string" ? record.high : "";
+    _lastLow = typeof record?.low === "string" ? record.low : "";
+}

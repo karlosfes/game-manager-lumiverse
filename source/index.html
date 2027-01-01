@@ -29,6 +29,7 @@
             <label title="Automatically add missing Game Manager context to story prompts in all chats">
                 <input type="checkbox" id="gm_auto_inject" role="switch" /> Auto-inject
             </label>
+            <div id="gm_tools"><span id="gm_tools_anchor"></span></div>
             <button type="button" id="gm_panel_models"><i class="fa-solid fa-sliders"></i> Models</button>
         </div>
     </div>
@@ -61,7 +62,7 @@
             </label>
             <label class="checkbox_label" for="gm_setting_bubble_btn" title="Mobile-friendly floating bubble that opens/closes the panel. Tapping elsewhere fades it into a ghost.">
                 <input id="gm_setting_bubble_btn" type="checkbox" />
-                <span>Bubble button (Mobile)</span>
+                <span>Floating Game Manager bubble</span>
             </label>
 
             <hr class="sysHR" />
@@ -101,7 +102,7 @@
                             <input id="gm_setting_pre_pass" type="checkbox" />
                             <span>Pre-pass router</span>
                         </label>
-                        <label class="checkbox_label" for="gm_setting_router_heat" title="Lets the router sleep through calm scenes: a fire/snowflake button on the input bar, and the GM can put it to sleep or wake it. Off = the router judges every action (no button)">
+                        <label class="checkbox_label" for="gm_setting_router_heat" title="Lets the router sleep through calm scenes: a fire/snowflake button in the Game Manager footer, and the GM can put it to sleep or wake it. Off = the router judges every action (no button)">
                             <input id="gm_setting_router_heat" type="checkbox" />
                             <span>Router heat (sleep when calm)</span>
                         </label>
@@ -287,11 +288,11 @@
                             <input id="gm_setting_hotbar" type="checkbox" />
                             <span>Action Hotbar</span>
                         </label>
-                        <label class="checkbox_label" for="gm_setting_quick_button" title="The bolt button on the input bar that toggles quick battle (fight rounds without a story reply). Hiding it also leaves quick battle as it is in each chat.">
+                        <label class="checkbox_label" for="gm_setting_quick_button" title="The bolt button in the Game Manager footer that toggles quick battle (fight rounds without a story reply). Hiding it also leaves quick battle as it is in each chat.">
                             <input id="gm_setting_quick_button" type="checkbox" />
                             <span>Quick battle button</span>
                         </label>
-                        <label class="checkbox_label" for="gm_setting_router_button" title="The fire/snowflake button on the input bar for router heat. Hidden, the GM still puts the router to sleep and wakes it.">
+                        <label class="checkbox_label" for="gm_setting_router_button" title="The fire/snowflake button in the Game Manager footer for router heat. Hidden, the GM still puts the router to sleep and wakes it.">
                             <input id="gm_setting_router_button" type="checkbox" />
                             <span>Router heat button</span>
                         </label>

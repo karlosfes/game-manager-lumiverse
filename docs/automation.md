@@ -1,6 +1,6 @@
 # What runs automatically
 
-The power button controls Game Manager across chats. New installations start with **Enabled**, **Pre-pass router** and **Agentic updates** on. Version 0.3.0 respects a saved off switch. To resume an older game, switch on all three. **Auto-inject** supplies [missing prompt blocks](../README.md#first-campaign) by default. The preset remains unchanged.
+The power button controls Game Manager across chats. New installations start with **Enabled**, **Pre-pass router** and **Agentic updates** on. Updates preserve a saved off switch. To resume an older game, switch on all three. **Auto-inject** supplies [missing prompt blocks](../README.md#first-campaign) by default. The preset remains unchanged.
 
 Choose saved connections in **Settings → Extensions → Game Manager → Models by feature** before your first message. If you leave everything inherited, the active connection handles the work. The router and tracker can each make a request on top of the story. Dice, combat and generated sheets can add calls. Assigning parts of a pass to other connections adds one call per distinct additional connection in that pass.
 
@@ -18,6 +18,14 @@ Choose saved connections in **Settings → Extensions → Game Manager → Model
 | A fight or other contest | Enabled rules determine which models run. These can include enemy or rival actions, an oracle for the current contest, or ally actions and a clash resolver in legacy combat. Quick Battle can replace the story with a local round summary. |
 | Router Heat enabled | The tracker can put the router to sleep. A quiet action skips routing. A new enemy, a named skill or resource, or a fight or trade action can wake it. |
 | Greeting, short reply or completed Quick Battle summary | No automatic post-pass tracker call. A short reply can still have a pre-pass on the player action. |
+
+## Switching apps during a turn
+
+Starting in 0.4.0, Spindle runs automatic checks for the open chat on the server. It uses the selected connections and the last saved sheet if the screen cannot answer. It can finish tracking and save the result while the screen is locked. Tap the change log under the reply to inspect saved updates when notifications and message attachments are enabled.
+
+If the connection drops just as you send a message, Lumiverse may start the request without a document ID. Game Manager checks for a single recently disconnected document for that account and chat within five seconds. It skips ambiguous requests and previews. This interval applies to identifying the sender, not to the length of the generation.
+
+The pre-story check has a 112-second budget within Lumiverse's two-minute limit. Expired choices use their default. Switching chats, closing the WebView, a stopped server or a provider timeout can still interrupt work. Manually generated proposals need the same document to recover the reply and still require review before application.
 
 ## When the game waits for you
 
@@ -53,5 +61,7 @@ Additional Lumiverse checks for 0.3.0 covered per-chat persona selection, six ti
 Mobile checks for 0.3.1 used the frontend and server from [the Android nightly](https://github.com/prolix-oc/Lumiverse-AndroidApp/releases/tag/android-v0.3.5-nightly.20261230.96) with touch input in Chromium. The tests covered widths of 320, 360 and 740 pixels, saved character and persona images, uploading and removing an override, and moving an enemy into the party and back. Two declined requests shared one notice and left the sheet and chat unchanged. Seven saved rolls and a seven-action contest each collapsed to a single row. The Android emulator failed during system startup, before a native WebView test could run.
 
 For 0.3.2, a browser freeze closed the Spindle connection while a local model was answering. With 0.3.1 the model finished but the skill stayed on "Resolving…". With 0.3.2 the same document recovered the response, applied damage once and allowed Undo. Separate interruptions during preparation, narration and tracking each produced one call per stage. A simulated four-minute pause tested recovery of a model result and a save acknowledgement. These tests used the APK's server and frontend under Chromium. A complete Android shutdown or a new document loses the original session.
+
+For 0.4.0, touch Chromium ran the Android nightly’s frontend and server with scripted model responses. Freezing right after Send for 0.8, 1, 9 and 10 seconds produced one router, story and tracker call per turn. During the longer freezes the saved Health value changed before resume. A payment and random encounter survived two freezes during one turn. The balance fell by two once and one enemy joined through the selected Random enemy connection. Generate and Generate Setup each returned a review from a single request. Separate tests checked cancellation, late results, repeated disconnects, unchanged drafts, portraits, Undo and the floating launcher while tracking was off.
 
 The [regression tests](../source/tests/automation.test.js) can be run with `npm test` from `source/`. The browser comparison exercises the integrations with controlled replies. It does not establish model quality, physical Android behavior, group chat behavior or parity for every rules combination. Keep the active chat open while the models work.

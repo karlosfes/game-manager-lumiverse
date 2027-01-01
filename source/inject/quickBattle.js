@@ -1,4 +1,4 @@
-// Quick battle — fights without the story model. A toggle on the input bar
+// Quick battle — fights without the story model. A toggle in the panel footer
 // (per chat). With it on, a sent message runs the normal pre-turn: router,
 // contest round, Ask me, effects committed on the user message. Then the
 // generate interceptor cancels the story call and a reply holding the round
@@ -109,7 +109,7 @@ function renderQuickReply(mesEl, msg) {
     $(mesEl.querySelector(".gm_anchor")).after(box);
 }
 
-// ---------- input bar ----------
+// ---------- panel footer ----------
 
 function renderButton() {
     let btn = document.getElementById("gm_quick_battle");
@@ -118,7 +118,8 @@ function renderButton() {
     if (!btn) {
         const send = document.getElementById("gm_tools_anchor");
         if (!send) return;
-        btn = document.createElement("div");
+        btn = document.createElement("button");
+        btn.type = "button";
         btn.id = "gm_quick_battle";
         btn.className = "fa-solid fa-bolt interactable";
         btn.tabIndex = 0;
@@ -137,6 +138,8 @@ function renderButton() {
     const on = show && getQuickBattle();
     btn.style.display = show ? "" : "none";
     btn.classList.toggle("gm_quick_on", on);
+    btn.setAttribute("aria-label", "Quick battle");
+    btn.setAttribute("aria-pressed",String(!!on));
     btn.title = on
         ? "Quick battle ON: fight rounds show their result cards without a story reply. Click to turn off."
         : "Quick battle: fight rounds skip the story reply (results only). Click to turn on.";

@@ -11,7 +11,6 @@ export function setup(ctx) {
     const cleanups = [];
     const preparations = new Map();
     const received = new Set();
-    const tools = jq('<span id="gm_tools"><button type="button" id="gm_toggle" title="Game Manager" aria-label="Game Manager"><i class="fa-solid fa-dice-d20"></i></button><span id="gm_tools_anchor"></span></span>');
     const root = jq('<div id="gm_host"></div>').appendTo(document.body);
     const notices = jq('<div id="gm_notices"></div>').appendTo(document.body);
     const {notify:toast,clear} = makeToasts(notices[0]);
@@ -21,8 +20,6 @@ export function setup(ctx) {
     }
     cleanups.push(clear);
     cleanups.push(ctx.dom.addStyle(css, { scope: "global" }));
-    const mount = ctx.ui.mount("chat_input_tools_right");
-    mount.append(tools[0]);
     const toggle = ctx.ui.registerInputBarAction({ id: "gm_panel", label: "Game Manager" });
     const configure = ctx.ui.registerInputBarAction({ id: "gm_settings", label: "Game Manager settings" });
     let current, closing = false, switching = Promise.resolve();
@@ -45,7 +42,8 @@ export function setup(ctx) {
     cleanups.push(modelAction.onClick(models.open));
     function session(chatId) {
         const dirty = new Set();
-        let busy = false, preparing;
+        let busy = false, preparing, adopting = false;
+        const processing = new Set(), completions = new Map();
         let game, timer, saving = Promise.resolve(), actions = Promise.resolve(), active = true;
         const host = {
             chatId, dom: ctx.dom, alive: () => active,
@@ -71,7 +69,7 @@ export function setup(ctx) {
                 }
             },
             changed(kind) {
-                if (!active || !game) return;
+                if (!active || !game || adopting) return;
                 dirty.add(kind);
                 clearTimeout(timer);
                 if (!busy) timer = setTimeout(() => flush().catch(report), 180);
@@ -103,6 +101,50 @@ export function setup(ctx) {
                 // Prevent delayed game callbacks from accessing the next chat's panel.
                 const $ = (...args) => active ? jq(...args) : jq();
                 game = await createGame(host, $, toast);
+                controller.announce();
+            },
+            announce() {
+                if (game && active && !closing) ctx.sendToBackend({type:"gameSession",chatId,
+                    activeId:activeConnection(),personaId:ctx.state.get("persona.activeId")});
+            },
+            effect(msg) { if (active) game?.effect(msg); },
+            async input(msg) {
+                if (!game || !active) return {skip:true};
+                if (msg.kind === "choice") return game.choose(msg.options,msg.timeout);
+                return controller.run(g=>({
+                    activeId:activeConnection(),personaId:ctx.state.get("persona.activeId"),
+                    skip:g.paused(),quickActions:!msg.options?.post && msg.options?.generationType === "normal" ? g.takeQuickActions() : []
+                }));
+            },
+            processing(msg) {
+                if (msg.type === "processing") processing.add(msg.taskId);
+                else processing.delete(msg.taskId);
+                game?.processing(processing.size > 0);
+            },
+            completed(msg) {
+                if (!completions.has(msg.taskId)) {
+                    const result = controller.update(msg.version).then(() => {
+                        if (active) game?.finished(msg,processing.size === 0);
+                    }).catch(error => {
+                        completions.delete(msg.taskId);
+                        throw error;
+                    });
+                    completions.set(msg.taskId,result);
+                    if (completions.size > 100) completions.delete(completions.keys().next().value);
+                }
+                return completions.get(msg.taskId);
+            },
+            async update(version) {
+                if (!version || !active || !game) return;
+                return controller.run(async g=>{
+                    if (version <= host.loaded.game.version) return;
+                    const loaded = await host.call("load");
+                    if (!active || loaded.game.version <= host.loaded.game.version) return;
+                    if (dirty.has("save")) throw new Error("Sheet edited during tracking. Reopen the chat to refresh.");
+                    host.loaded.game = loaded.game;
+                    adopting = true;
+                    try { g.adopt(loaded); } finally { adopting = false; }
+                });
             },
             run(fn,preTurnId) {
                 const next = actions.then(async () => {
@@ -127,7 +169,6 @@ export function setup(ctx) {
                 clearTimeout(timer);
                 game?.destroy();
                 active = false;
-                tools.children("#gm_quick_battle, #gm_router_heat").remove();
                 return done;
             }
         };
@@ -138,6 +179,7 @@ export function setup(ctx) {
         if (closing) return;
         clear();
         const old = current;
+        if (old) ctx.sendToBackend({type:"gameSession",chatId:null});
         // Never retain an old chat or re-run its preparation after switching.
         for (const turn of preparations.values()) {
             if (turn.owner === old) {
@@ -178,11 +220,30 @@ export function setup(ctx) {
     card.find("#gm_spindle_settings").on("click", () => open(true).catch(report));
     ctx.ui.mount("settings_extensions").append(card[0]);
     cleanups.push(() => card.remove());
-    tools.find("#gm_toggle").on("click", () => open(false).catch(report));
     cleanups.push(toggle.onClick(() => open(false).catch(report)), configure.onClick(() => open(true).catch(report)));
 
     async function handle(msg) {
-        if (msg.ticket) ctx.sendToBackend({type:"delivered",ticket:msg.ticket});
+        const ack = () => { if (!closing && msg.ticket) ctx.sendToBackend({type:"delivered",ticket:msg.ticket}); };
+        if (msg.type !== "processed") ack();
+        if (msg.type === "effect" || msg.type === "gameInput" || msg.type === "processing" || msg.type === "processed") {
+            const target = current;
+            if (target?.chatId !== msg.chatId) return ack();
+            await switching;
+            if (target !== current) return ack();
+            if (msg.type === "effect") return target.effect(msg);
+            if (msg.type === "gameInput") {
+                let value = {skip:true};
+                try { value = await target.input(msg); }
+                finally { if (!closing) ctx.sendToBackend({type:"gameInput",token:msg.token,chatId:msg.chatId,value}); }
+                return;
+            }
+            target.processing(msg);
+            if (msg.type === "processed") {
+                await target.completed(msg);
+                ack();
+            }
+            return;
+        }
         if (msg.type === "ready") {
             const ack = !closing && current?.chatId === msg.chatId;
             ctx.sendToBackend({ turnId: msg.turnId, chatId: msg.chatId, ack });
@@ -235,6 +296,7 @@ export function setup(ctx) {
     }
 
     cleanups.push(ctx.onBackendMessage(msg => { if (msg) handle(msg).catch(report); }));
+    cleanups.push(ctx.events.on("CONNECTED",event=>{ if (event?.userId) current?.announce(); }));
     cleanups.push(ctx.state.subscribe("chat.active", ({ chatId }) => {
         if (current?.chatId !== chatId) select(chatId);
     }));
@@ -256,13 +318,13 @@ export function setup(ctx) {
     }
     select(ctx.getActiveChat().chatId);
     return () => {
+        if (current) ctx.sendToBackend({type:"gameSession",chatId:null});
         closing = true;
         current?.stop().catch(console.warn);
         for (const dispose of cleanups) dispose?.();
         modelAction.destroy();
         toggle.destroy();
         configure.destroy();
-        tools.remove();
         root.remove();
         notices.remove();
         preparations.clear();

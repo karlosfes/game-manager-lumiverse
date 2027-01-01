@@ -1,4 +1,7 @@
-// UI and rules run together in the host-selected main document.
+// Live UI, manual actions, previews and compatibility with older workers.
+import { effect, choose, finished, stopEffects } from "./liveEffects.js";
+import { takeQuickActions } from "../core/contest/quick.js";
+import { restoreInjectionRecord } from "../core/injection.js";
 import { forTurn } from "./turns.js";
 import { bindSaves } from "./saveUI.js";
 import template from "../index.html";
@@ -23,6 +26,7 @@ import { composerAnchor } from "./composer.js";
 
 export async function start(host) {
     const st = bind(host);
+    restoreInjectionRecord(st.chatMetadata.game_manager.lastInjection);
     const root = $("#gm_host").html(template);
     const panel = $("#gm_settings_block");
     const shell = $('<section id="gm_settings_shell" role="dialog" aria-label="Game Manager settings">').hide();
@@ -72,7 +76,7 @@ export async function start(host) {
     $("#gm_setting_feat_injection").on("change", injectionSwitch);
     injectionSwitch();
     const power = () => {
-        $("#gm_toggle").toggleClass("gm_on", !!settingsData.enabled);
+        bubbleButton.refresh();
         $("#gm_off_notice").toggle(!settingsData.enabled);
         mainPanel._refreshPowerButton();
     };
@@ -109,6 +113,22 @@ export async function start(host) {
 
     return {
         snapshot, settings, toggle: () => mainPanel.toggle(),
+        effect, choose, takeQuickActions,
+        finished: (msg,idle) => finished(msg,st.chat,idle),
+        paused: () => !settingsData.enabled,
+        processing(busy) {
+            $("#gm_floating_window").toggleClass("gm_agent_busy",busy);
+            $("#gm_agent_busy").css("display",busy ? "flex" : "none");
+        },
+        adopt(loaded) {
+            st.chatMetadata.game_manager = loaded.game.data.manager || {};
+            st.chat = [];
+            updateContext(loaded.info,loaded.game.data.records);
+            restoreInjectionRecord(st.chatMetadata.game_manager.lastInjection);
+            stateManager.loadForChat();
+            noteChat();
+            restore();
+        },
         async changePersona(personaId) {
             const persona = await st.call("persona", { personaId });
             if (host.alive()) Object.assign(st, { persona, name1: persona?.name || "Player" });
@@ -176,6 +196,7 @@ export async function start(host) {
             }
         },
         destroy() {
+            stopEffects();
             observer.disconnect();
             clearTimeout(mainPanel._resizeTimer);
             mainPanel._resizeObserver?.disconnect();

@@ -1,10 +1,12 @@
 # Game Manager for Lumiverse
 
-Game Manager 0.3.2 ports [Game Manager 1.75 for SillyTavern](https://github.com/closuretxt/game-manager-st/tree/b29e92009445129840712eab5b5b44c13c4fda81) to Lumiverse with Spindle. Run a campaign with a party, roster, inventory, shared resources, progression, skill trees, bonds, a world clock and contests. Import a campaign or start one in a chat.
+Game Manager 0.4.0 ports [Game Manager 1.75 for SillyTavern](https://github.com/closuretxt/game-manager-st/tree/b29e92009445129840712eab5b5b44c13c4fda81) to Lumiverse with Spindle. Run a campaign with a party, roster, inventory, shared resources, progression, skill trees, bonds, a world clock and contests. Import a campaign or start one in a chat.
 
 **Upgrading** — Use **Update** on the existing Git installation in Spindle, then reload the browser tab. Local ZIP users can replace the files inside `extensions/game_manager/repo/` and restart Lumiverse. Keep your extension data. Existing saves and model selections carry over. If the frontend UUID check prevented installation, retry the Git URL below.
 
-**On phones**, tap a roll, combat round or error to expand the details. Tap **Encounters** to adjust the automatic roll chance and enemy limit. The pencil exposes the camera button for party and enemy portraits. Recruiting an enemy keeps their portrait, level, experience and skill tree.
+**On phones**, the floating dice bubble opens Game Manager even when tracking is paused. Hold and drag it to reposition it. Version 0.4.0 enables the bubble once on upgrade and removes the duplicate button beside Send. You can hide the bubble in settings. Quick Battle and Router Heat are in the panel footer when enabled.
+
+Tap a roll, combat round or error to expand the details. Tap **Encounters** to adjust the automatic roll chance and enemy limit. The pencil exposes the camera button for party and enemy portraits. Recruiting an enemy keeps their portrait, level, experience and skill tree.
 
 **Automatic tracking is on for new installations**, as in SillyTavern. Check **Models by feature** before sending a message. A normal turn can make extra paid calls before and after narration. If an older installation saved tracking as off, the update preserves it. Use the panel power button to turn it on and check **Agentic updates** in settings.
 
@@ -22,7 +24,7 @@ The prebuilt extension is at the repository root. No build or changes to Lumiver
 
 If **Install from Source** says `could not read Username` and `terminal prompts disabled`, check that the URL above points to a public repository. Android’s bundled Git client cannot prompt for sign-in. Logging in with the phone's browser will let you download a file, but the Git client runs separately. Avoid embedding a GitHub token in the URL because Git can store it on disk.
 
-**Use this device** users with a debuggable Android build can [download the Android installation kit](https://github.com/karlosfes/game-manager-lumiverse/raw/refs/heads/main/downloads/Game-Manager-Android.zip). [Follow the USB instructions](docs/android-install.md) on a trusted computer with Python and Android Platform-Tools. The [installer source](downloads/install-android.py) copies the verified 0.3.2 package only for a first install. Then use **Spindle → Extensions → Add Extension → Import Local**. This button scans the server's app directory, so selecting an archive in the phone's Downloads folder is insufficient.
+**Use this device** users with a debuggable Android build can [download the Android installation kit](https://github.com/karlosfes/game-manager-lumiverse/raw/refs/heads/main/downloads/Game-Manager-Android.zip). [Follow the USB instructions](docs/android-install.md) on a trusted computer with Python and Android Platform-Tools. The [installer source](downloads/install-android.py) copies the verified 0.4.0 package only for a first install. Then use **Spindle → Extensions → Add Extension → Import Local**. This button scans the server's app directory, so selecting an archive in the phone's Downloads folder is insufficient.
 
 If your app connects to a separate Lumiverse server, use the following steps on that server. For a public repository, Install from Source can clone without GitHub credentials.
 
@@ -64,10 +66,10 @@ See [Feature and compatibility notes](docs/features.md) for the mapping to the o
 
 ## First campaign
 
-Open a chat and select the dice icon beside the message box or choose **Game Manager** from the chat Extras menu. Use the gear for settings. You can also open **Settings → Extensions → Game Manager** while a chat is active.
+Open a chat and tap the floating dice bubble or choose **Game Manager** from the chat Extras menu. Use the gear for settings. You can also open **Settings → Extensions → Game Manager** while a chat is active.
 
 - **Auto-inject** is on by default. It adds missing Game Manager context to the outgoing story request without editing your preset. The switch at the bottom of the panel applies across chats. Turning it off leaves any manually placed macros active. The **Injection** setting controls both methods.
-- Review **Models by feature**. Use the sliders for per-chat features. If tracking is paused, use **Enabled** or the power button. This switch applies across your chats. Keep the active chat open until tracking finishes.
+- Review **Models by feature**. Use the sliders for per-chat features. If tracking is paused, use **Enabled** or the power button. This switch applies across your chats. You can switch apps while the server works. Return to the same chat to see the result.
 - Open the panel and select the pencil to enter edit mode. Choose **Setup Scenario**, describe the setting and party, then **Generate Setup**. Review the proposal before applying it. You can also choose **Add Character** and edit resources manually.
 - The hotbar and sheet **Use** buttons open **Actions**. Item and skill results stay in the game log. They can change the sheet that informs later prompts. Your draft and chat messages stay untouched.
 
@@ -102,8 +104,8 @@ Model requests can include recent messages and game data. Depending on the actio
 
 ## Compatibility and limits
 
-- **Switching apps** can disconnect the phone screen while Lumiverse continues generating. Return to the same chat and let it reconnect. Game Manager checks for missed replies and tracking events before repeating any work. The Spindle worker keeps up to 32 unacknowledged replies and 32 events per document in memory for up to ten minutes after completion. An acknowledgement releases the reply contents.
-- **Before narration**, Lumiverse allows up to two minutes for the context handler. A longer interruption can let the story proceed without that turn's checks. Switching chats, closing or reloading the page, an Android process restart, or restarting the worker can interrupt recovery. Headless generations can skip tracking. Provider timeouts still apply.
+- **Switching apps** can disconnect the phone screen while Lumiverse continues generating. Return to the same chat and let it reconnect. For an open chat, the Spindle worker now runs the automatic checks, applies changes and saves the turn. The screen handles display, manual review and timed combat choices. A choice that expires while you are away takes its configured default. Manual requests such as Generate Setup can recover their result in the same document without repeating the model call. The Spindle worker keeps up to 32 unacknowledged replies and 32 events per document in memory for up to ten minutes after completion. An acknowledgement releases the reply contents.
+- **Before narration**, Lumiverse allows up to two minutes for the context handler. Game Manager releases the story at 112 seconds if its pre-story work is still unfinished. A late answer for that pass cannot apply another change. Switching chats, closing or reloading the page, an Android process restart, or restarting the worker can interrupt recovery. Headless generations can skip tracking. Provider timeouts still apply.
 - **Deep context** filters named outlets by default. Users upgrading from 0.1.x keep filtering by book name until they choose outlets in Custom instructions. Lore activation uses the saved conversation. Additional wizard text alone cannot trigger a book. See the [party lore behavior](docs/features.md#world-books) for ordering differences between host versions.
 - Lumiverse connections and macros belong to its own server. Recreate any SillyTavern profile selections, then review custom prompt instructions. The Fight shortcut can still prepare a narrated contest move in the composer.
 - The automated suite runs the tracker, game rules and a mock Spindle host. [Browser checks](docs/automation.md) used SillyTavern 1.20.2, Lumiverse 1.3.0, Chromium and local OpenAI-compatible test providers. They covered model selection, setup, separate router and tracker calls, dice, skill-tree generation, a Quick Battle round, macros, lore, prompt preview, reload, regeneration, swipe, deletion rollback, hotbar insertion and save transfer. Real-provider output quality, group chats and every combination of contest rules remain unverified.

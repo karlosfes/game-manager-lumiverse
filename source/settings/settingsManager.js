@@ -74,11 +74,11 @@ export const defaultSettings = {
     auto_update: true, // Track completed exchanges automatically.
     debug_mode: false,
     open_panel_on_start: true,
-    feature_bubble_button: false, // Mobile-friendly floating bubble that toggles the panel (fades into a ghost when unused).
+    feature_bubble_button: true, // Mobile-friendly floating bubble that toggles the panel (fades into a ghost when unused).
     bubble_pos: { x: null, y: null }, // Saved bubble position (null = default bottom-right corner).
     feature_hotbar: true, // Action hotbar above the input bar: Skills/Items pills with per-character drawers and direct game actions.
-    ui_quick_button: true, // Input-bar quick battle button (inject/quickBattle.js).
-    ui_router_button: true, // Input-bar router heat button (inject/routerHeat.js; also needs router_heat).
+    ui_quick_button: true, // Footer quick battle button (inject/quickBattle.js).
+    ui_router_button: true, // Footer router heat button (inject/routerHeat.js; also needs router_heat).
 
     // Pre-pass router — LLM judges every fresh action instead of keyword triggers.
     pre_pass: true,
@@ -212,6 +212,12 @@ export async function loadSettings() {
     // intact so an update cannot silently share more lore with providers.
     s.deep_context_filter_by ??= s.deep_context_outlet_mode ? "book" : "outlet";
 
+    // The old composer launcher is gone. Make the floating replacement
+    // available on upgrade, then respect changes to its own setting.
+    if (!s.floating_launcher) {
+        s.floating_launcher = true;
+        s.feature_bubble_button = true;
+    }
     // Backfill any missing keys (also survives new settings in updates).
     for (const [key, value] of Object.entries(defaultSettings)) {
         if (s[key] === undefined) {

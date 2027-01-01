@@ -14,6 +14,7 @@ import { iconBtn } from "./characterView.js";
 export function entryInputs(type, entry, onDelete, onChange = () => {}) {
     const box = $("<div>").addClass("gm_wizard_sheet_entry");
     const row = $("<div>").addClass("gm_wizard_sheet_row");
+    const values = $("<div>").addClass("gm_edit_values");
     for (const field of GM_SCHEMA[type].fields) {
         if (field.key === "description") continue;
         let input;
@@ -45,21 +46,26 @@ export function entryInputs(type, entry, onDelete, onChange = () => {}) {
         });
         // Checkboxes carry a short caption: a trait has two of them, and two
         // bare boxes side by side can't be told apart.
-        row.append(field.type === "checkbox"
-            ? $("<label>").addClass("gm_sheet_check").attr("title", field.label).append(input, $("<span>").text(field.short || field.label))
-            : input);
+        input.attr("aria-label",field.label);
+        if (field.type === "checkbox") {
+            row.append($("<label>").addClass("gm_sheet_check").attr("title", field.label)
+                .append(input, $("<span>").text(field.short || field.label)));
+        } else if (field.key === "name") row.append(input);
+        else {
+            const caption = field.label.split(" (")[0];
+            values.append($("<label>").addClass("gm_edit_cell").append($("<span>").text(caption),input));
+        }
     }
-    const del = iconBtn("fa-solid fa-trash");
+    const del = iconBtn("fa-solid fa-trash").attr("aria-label","Remove entry");
     del.on("click", onDelete);
     row.append(del);
+    if (values.children().length) row.append(values);
     box.append(row);
     // Types without a description field (text details) end at the row.
     if (!GM_SCHEMA[type].fields.some(f => f.key === "description")) return box;
-    const desc = $("<input>").attr("type", "text")
+    const desc = $("<textarea>").attr({rows:1,"aria-label":"Description"})
         .addClass("gm_input gm_wizard_sheet_desc")
-        .attr("placeholder", type === "trait"
-            ? "Explanation — what this detail tracks (sent to the GM; injected only if ticked)"
-            : "Description — what this tracks / why it matters")
+        .attr("placeholder", type === "trait" ? "Explanation" : "Description")
         .val(entry.description ?? "");
     desc.on("input", () => {
         entry.description = String(desc.val() ?? "");

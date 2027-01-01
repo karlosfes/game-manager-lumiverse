@@ -17,14 +17,14 @@ class BubbleButton {
         this._justDragged = false;
     }
 
-    // Master switch AND the bubble toggle must both be on.
+    // The launcher remains available while tracking is paused.
     get enabled() {
         const s = extension_settings[extensionName];
-        return !!s.enabled && !!s.feature_bubble_button;
+        return !!s.feature_bubble_button;
     }
 
     init() {
-        this.el = $("<div>")
+        this.el = $('<button type="button" aria-label="Game Manager" aria-controls="gm_floating_window">')
             .attr("id", "gm_bubble_btn")
             .attr("title", "Game Manager")
             .append($("<i>").addClass("fa-solid fa-dice-d20"))
@@ -33,9 +33,9 @@ class BubbleButton {
 
         // Keep the bubble inside the viewport when it shrinks/rotates. The
         // visual viewport listener also catches mobile keyboard/zoom changes.
-        $(window).off("resize.gmbubble").on("resize.gmbubble", () => { this._reclamp(); this._ensureVisible(); });
+        $(window).off(".gmbubble").on("resize.gmbubble scroll.gmbubble", () => this._applySavedPosition());
         if (window.visualViewport) {
-            $(window.visualViewport).off("resize.gmbubble").on("resize.gmbubble", () => { this._reclamp(); this._ensureVisible(); });
+            $(window.visualViewport).off(".gmbubble").on("resize.gmbubble scroll.gmbubble", () => this._applySavedPosition());
         }
 
         // Tap: toggle the panel (a drag guard swallows the click after a move).
@@ -75,6 +75,8 @@ class BubbleButton {
     _initHoldDrag() {
         let hold = null;
         this.el.off("pointerdown.gmbdrag").on("pointerdown.gmbdrag", (e) => {
+            if (hold || e.button > 0) return;
+            this.el[0].setPointerCapture?.(e.pointerId);
             hold = {
                 id: e.pointerId, x: e.clientX, y: e.clientY, drag: false,
                 timer: setTimeout(() => { if (hold) hold.drag = true; }, 300),
@@ -94,6 +96,7 @@ class BubbleButton {
             const wasDrag = hold.drag;
             clearTimeout(hold.timer);
             hold = null;
+            if (e.type === "pointercancel") return this._applySavedPosition();
             if (!wasDrag) return;
             // Save the dropped position; swallow the click that follows a drag.
             this._justDragged = true;
@@ -116,8 +119,8 @@ class BubbleButton {
         const vw = vv ? vv.width + (vv.offsetLeft || 0) : window.innerWidth;
         const vh = vv ? vv.height + (vv.offsetTop || 0) : window.innerHeight;
         return {
-            x: Math.min(Math.max(x, 4), Math.max(4, vw - w - 4)),
-            y: Math.min(Math.max(y, 4), Math.max(4, vh - h - 4)),
+            x: Math.max((vv?.offsetLeft || 0) + 6, Math.min(x, vw - w - 6)),
+            y: Math.max((vv?.offsetTop || 0) + 6, Math.min(y, vh - h - 6)),
         };
     }
 
@@ -129,15 +132,15 @@ class BubbleButton {
     // Restore the saved position (clamped against the current viewport).
     _applySavedPosition() {
         const pos = extension_settings[extensionName].bubble_pos;
-        if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.y)) this._setPosition(pos.x, pos.y);
-    }
-
-    // Re-clamp the current position after a viewport change.
-    _reclamp() {
-        if (!this.el) return;
-        const x = parseFloat(this.el.css("left"));
-        const y = parseFloat(this.el.css("top"));
-        if (Number.isFinite(x) && Number.isFinite(y)) this._setPosition(x, y);
+        if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.y)) {
+            this._setPosition(pos.x, pos.y);
+        } else {
+            // Stay above the composer and clear of the host's right-hand tabs.
+            const vv = window.visualViewport;
+            const h = vv?.height || innerHeight;
+            this._setPosition((vv?.offsetLeft || 0) + (vv?.width || innerWidth) - 62,
+                (vv?.offsetTop || 0) + Math.max(12, Math.min(h * .68, h - 210)));
+        }
     }
 
     // Settings: clear the saved position and snap back to the CSS default
@@ -145,7 +148,7 @@ class BubbleButton {
     resetPosition(save = true) {
         const s = extension_settings[extensionName];
         s.bubble_pos = { x: null, y: null };
-        this.el.css({ left: "", top: "", right: "", bottom: "" });
+        this._applySavedPosition();
         if (save) saveSettingsDebounced();
     }
 
@@ -191,7 +194,7 @@ class BubbleButton {
     refresh() {
         if (!this.el) return;
         this.el.toggleClass("gm_bubble_hidden", !this.enabled);
-        this._ensureVisible();
+        this._applySavedPosition();
     }
 }
 

@@ -13,7 +13,8 @@ The [original README](https://github.com/closuretxt/game-manager-st/blob/b29e920
 | Resource Manager and Custom | Track shared resources and campaign fields. Star values for persistent prompt context |
 | Chat mode sliders | Choose feature settings for this chat, including bonds, time, death, party lore and contest rules |
 | Actions | Resolve a skill or item using a saved connection or a local resource change. Costs, inventory and cooldowns apply to the selected character. The log holds the latest 30 actions. Undo covers the latest unchanged result in this session |
-| Composer | The lightning button toggles Quick Battle with combat enabled |
+| Floating dice bubble | Open the panel even while tracking is off. Hold and drag to move the bubble |
+| Panel footer | Toggle Auto-inject, open Models, and use the optional Quick Battle and Router Heat buttons |
 | Message cards | Inspect odds, rolls and applied round effects. Quick Battle writes a plain-language result for later context and displays the round card in the chat |
 
 ## Model assignments

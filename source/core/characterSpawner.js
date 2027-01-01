@@ -39,7 +39,7 @@ export const characterSpawner = {
 
     // Queues one brief. Returns true when it was accepted (genuinely new —
     // not already tracked, archived or queued); false otherwise.
-    queueBrief({ name, kind = "party", details = "", level = null } = {}) {
+    queueBrief({ name, kind = "party", details = "", level = null } = {}, reviewOnly = false) {
         if (!spawnReviewEnabled()) return false;
         name = String(name ?? "").trim();
         if (!name) return false;
@@ -61,7 +61,7 @@ export const characterSpawner = {
         if (this._generating.has(needle) || this._queue.some(b => b.name.toLowerCase() === needle)) return false;
         // Dynamic enemy creation: skip the review flow entirely — the sheet is
         // generated in the background and injected straight into the state.
-        if (kind === "enemy" && settings().dynamic_enemy_creation) {
+        if (!reviewOnly && kind === "enemy" && settings().dynamic_enemy_creation) {
             const job = this._autoCreateEnemy({ name, details: String(details || "").trim(), level: Number(level) || null });
             this._generating.set(needle, job.finally(() => this._generating.delete(needle)));
             return true;
@@ -174,6 +174,7 @@ export const characterSpawner = {
     // Anchored ABOVE the chat input area (like a notification) so it never
     // hides behind the main panel; body fallback keeps the old corner spot.
     _renderChip() {
+        if (getContext()?.effect) return getContext().effect("spawn","briefs",[this._queue]);
         $("#gm_spawn_chip").remove();
         if (!this._queue.length || !spawnReviewEnabled()) return;
         const allEnemies = this._queue.every(b => b.kind === "enemy");

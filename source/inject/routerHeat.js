@@ -3,7 +3,7 @@
 // the call is skipped and the turn runs on what needs no router: hotbar quick
 // actions, a running contest's next round, quick battle's forced round.
 //
-// - Who switches it: the input-bar button (either way) and the post-pass
+// - Who switches it: the footer button (either way) and the post-pass
 //   tracker (<router state="cold|hot"/>, any time — it reads every reply).
 //   Opt-in: the "Router heat" setting (off = always hot, no button, no
 //   tracker rule). The Interface drawer can hide just the button.
@@ -74,15 +74,17 @@ export function applyRouterTag(reply) {
     return setRouterHeat(state === "hot") ? state : "";
 }
 
-// ---------- input bar ----------
+// ---------- panel footer ----------
 
 function renderButton() {
+    if (typeof document === "undefined") return;
     let btn = document.getElementById("gm_router_heat");
     const show = routerHeatOn() && gmSettings().ui_router_button !== false && hasChat();
     if (!btn) {
         const send = document.getElementById("gm_tools_anchor");
         if (!send) return;
-        btn = document.createElement("div");
+        btn = document.createElement("button");
+        btn.type = "button";
         btn.id = "gm_router_heat";
         btn.className = "interactable";
         btn.tabIndex = 0;
@@ -95,7 +97,7 @@ function renderButton() {
                 console.error("[Game Manager] router heat toggle failed:", e);
             }
         });
-        // Left of quick battle when it's there, else of the send button.
+        // Place before Quick Battle or the footer anchor.
         (document.getElementById("gm_quick_battle") || send).before(btn);
     }
     const cold = show && !!getRouterCold();
@@ -103,6 +105,8 @@ function renderButton() {
     // Runs on every state change: touch the DOM only when something differs.
     const cls = `interactable fa-solid ${cold ? "fa-snowflake gm_router_cold" : "fa-fire"}`;
     if (btn.className !== cls) btn.className = cls;
+    btn.setAttribute("aria-label", "Router awake");
+    btn.setAttribute("aria-pressed",String(!cold));
     btn.title = cold
         ? "Router COLD: actions skip the pre-pass (no roll/transaction judging). It wakes on new enemies, named skills or fight/trade actions, or when the GM says so. Click to make it hot."
         : "Router HOT: every action is judged by the pre-pass. Click to let it sleep until something happens.";

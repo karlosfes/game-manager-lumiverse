@@ -2,7 +2,22 @@ import { build } from "esbuild";
 import { readFileSync } from "node:fs";
 const read = name => readFileSync(name, "utf8");
 const shared = { bundle: true, target: "es2022", legalComments: "inline", charset: "utf8" };
-await build({ ...shared, entryPoints: ["backend.js"], platform: "neutral", format: "esm", outfile: "../dist/backend.js" });
+// Compile the same rules for the Spindle worker, substituting only the
+// presentation layer. The factory owns one isolated copy per execution.
+const rules = await build({ ...shared, entryPoints:["host/workerGame.js"], platform:"neutral",
+    format:"iife",globalName:"rules",write:false,plugins:[{name:"worker-ui",setup(b) {
+        b.onResolve({filter:/\/(?:statusBubble|diceBubble|combatBubble|messageDom|soundFx|characterCreator)\.js$/},()=>({path:process.cwd()+"/host/workerUI.js"}));
+    }}]});
+const workerFactory = `export async function executeGame(host,event) {
+    const toastr = Object.fromEntries(["info","warning","error","success"].map(k=>[k,msg=>host.effect("notice",k,[msg])]));
+    ${rules.outputFiles[0].text}
+    return rules.execute(host,event);
+}`;
+await build({ ...shared, entryPoints: ["backend.js"], platform: "neutral", format: "esm", outfile: "../dist/backend.js",
+    plugins:[{name:"worker-rules",setup(b) {
+        b.onResolve({filter:/^worker-rules$/},({path})=>({path,namespace:"worker"}));
+        b.onLoad({filter:/.*/,namespace:"worker"},()=>({contents:workerFactory}));
+    }}]});
 
 // Wrap the rules in a factory at build time. Their module-level queues,
 // timers and swipe history belong to one chat instance only.

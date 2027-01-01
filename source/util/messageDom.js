@@ -41,7 +41,10 @@ export function restore() {
         const msg = chat[i];
         if (!msg || (!mounts.has(messageId) && !Object.keys(msg).some(k => k.startsWith("gm_")))) continue;
         const root = wrapper(i);
-        if (root) for (const fn of restorers) fn(root, msg);
+        if (root) {
+            root.classList.toggle("gm_latest",i === chat.length-1);
+            for (const fn of restorers) fn(root, msg);
+        }
     }
 }
 export function initAttachmentRestore() {

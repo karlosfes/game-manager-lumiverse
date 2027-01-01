@@ -1,11 +1,11 @@
 {
   "name": "Game Manager",
   "identifier": "game_manager",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "author": "closuretxt (original), Lumiverse port contributors",
   "github": "https://github.com/karlosfes/game-manager-lumiverse",
   "homepage": "https://github.com/karlosfes/game-manager-lumiverse",
-  "description": "Per-chat party sheets, scenario wizard, dice, contests, progression and automatic AI tracking (on by default, uses extra model calls). Open Game Manager from chat Extras.",
+  "description": "Per-chat party sheets, scenario wizard, dice, contests, progression and automatic AI tracking (on by default, uses extra model calls). Tap the floating dice bubble or open Game Manager from chat Extras.",
   "permissions": ["generation", "context_handler", "interceptor", "chats", "chat_mutation", "characters", "personas", "world_books"],
   "entry_backend": "dist/backend.js",
   "entry_frontend": "dist/frontend.js",

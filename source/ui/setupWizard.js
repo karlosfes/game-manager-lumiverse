@@ -531,7 +531,13 @@ export const setupWizard = {
             progWrap.append($("<div>").addClass("gm_empty").text("No progression proposed."), addProg);
         } else {
             const prog = p.progression;
-            const row = $("<div>").addClass("gm_wizard_compact");
+            const row = $("<div>").addClass("gm_wizard_compact gm_progression_review");
+            const captions = {
+                exp_base:"First level EXP", exp_growth:"EXP multiplier", max_level:"Level cap",
+                skill_points_per_level:"Skill points / level", bonus_every:"Levels per bonus",
+                attr_points_per_level:"Stat points / level", attr_cost_every:"Stats per cost rise",
+                attr_starting_budget:"Starting stat points"
+            };
             const num = (key, title, min, step) => {
                 const input = $("<input>").addClass("gm_input gm_prog_input")
                     .attr({ type: "number", min: String(min), step: String(step), title })
@@ -541,7 +547,8 @@ export const setupWizard = {
                     if (Number.isFinite(n)) prog[key] = n;
                     this._sessionQueue();
                 });
-                return input;
+                return $("<label>").addClass("gm_edit_cell").attr("title",title)
+                    .append($("<span>").text(captions[key]),input);
             };
             const enabled = $("<input>").attr("type", "checkbox")
                 .prop("checked", prog.enabled !== false)

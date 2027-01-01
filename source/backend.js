@@ -1,3 +1,5 @@
+import { executeGame } from "worker-rules";
+import { automationHost } from "./host/automation.js";
 // Spindle runs this file in Bun. Chat state lives outside chat transcripts.
 // Every request for a transcript first checks the authenticated chat owner.
 import { summaries, legacyChoices, validateChoices, planGeneration, mergeReplies, restrictPrompt } from "./host/models.js";
@@ -28,7 +30,7 @@ async function read(path, userId) {
     return JSON.parse(await store.read(path, userId));
 }
 
-async function save(path, userId, version, data) {
+async function save(path, userId, version, data, live) {
     const key = userId + "/" + path;
     const task = (writes.get(key) || Promise.resolve()).catch(() => {}).then(async () => {
         const previous = await read(path, userId);
@@ -37,6 +39,7 @@ async function save(path, userId, version, data) {
             : "Save changed in another tab. Reopen this chat before editing.");
         const next = { version: version + 1, data };
         await store.setJson(path + ".tmp", next, { userId });
+        if (live && !live()) throw new Error("Turn stopped.");
         await store.move(path + ".tmp", path, userId);
         return next.version;
     });
@@ -127,7 +130,7 @@ async function modelOptions(userId, req) {
     return { profiles: summaries(profiles), ...saved };
 }
 
-async function generate(req, userId, session) {
+async function generate(req, userId, session, onChunk) {
     const { profiles, data } = await modelOptions(userId, req);
     const calls = planGeneration(req.feature, req.parts, data, profiles, req.activeId);
 
@@ -154,7 +157,8 @@ async function generate(req, userId, session) {
         if (chunk.refusal || chunk.finish_reason) checkModelReply(chunk);
         if (chunk.type === "token") {
             text += chunk.token;
-            send({ chunk: chunk.token, id: req.id }, userId, session);
+            if (onChunk) onChunk(text);
+            else if (req.id) send({ chunk: chunk.token, id: req.id }, userId, session);
         }
         if (chunk.type === "error") throw new Error(chunk.error || "Streaming failed");
     }
@@ -210,8 +214,19 @@ async function request(req, userId, session) {
     }
 }
 
+const automated = automationHost({
+    send, publish, execute:executeGame, uuid:()=>crypto.randomUUID(),
+    load:(userId,chatId,personaId)=>request({method:"load",chatId,personaId},userId),
+    save:(userId,chatId,version,data,live)=>save(pathFor(chatId),userId,version,data,live),
+    call(method,data,onChunk,userId,session,chatId) {
+        if (method === "generate") return generate({...data,chatId},userId,session,onChunk);
+        if (method === "lore") return activated(chatId,userId);
+        throw new Error("Unknown turn operation");
+    }
+});
 api.onFrontendMessage(async (msg, userId, session) => {
     if (!msg || !userId || !session) return;
+    if (automated.receive(msg,userId,session)) return;
     if (msg.type === "delivered") return deliveries.ack(msg,userId,session);
     if (msg.type === "resume") {
         deliveries.resume(msg,userId,session);
@@ -290,8 +305,11 @@ function prepare(ctx, signal) {
 // The host selects one main document per generation. Never broadcast a turn
 // to other accounts, tabs or widget pop-outs. Previews carry no side effects.
 api.registerContextHandler(async (ctx, signal) => {
-    if (!ctx.chatId || !ctx.userId || !ctx.frontendSessionId || !supported.has(ctx.generationType)) return ctx;
-    const result = await prepare(ctx, signal);
+    if (!ctx.chatId || !ctx.userId || !supported.has(ctx.generationType)) return ctx;
+    const session = automated.origin(ctx);
+    if (!session) return ctx;
+    const worker = !ctx.dryRun && automated.route(ctx.userId,session,ctx.chatId);
+    const result = worker ? await automated.run({...ctx,frontendSessionId:session},signal) : await prepare(ctx,signal);
     if (!result || signal?.aborted) return ctx;
     if (result.quick && !ctx.dryRun) {
         const { actionId, text, round } = result.quick;
@@ -301,7 +319,7 @@ api.registerContextHandler(async (ctx, signal) => {
             const { id } = await api.chat.appendMessage(chat.id, {
                 role: "assistant", content: text, metadata: { game_manager_round: round }
             });
-            publish({ type: "quick", chatId: chat.id, id, text, round }, ctx.userId, ctx.frontendSessionId);
+            publish({ type: "quick", chatId: chat.id, id, text, round }, ctx.userId, session);
             return { ...ctx, cancelGeneration: true };
         }
     }
@@ -343,6 +361,7 @@ api.registerInterceptor(async (messages, ctx) => {
 }, 50);
 
 api.on("FRONTEND_SESSION_CLOSED", ({ frontendSessionId }, userId) => {
+    automated.disconnected(userId,frontendSessionId);
     // The host also emits this for a transient transport loss. Once the
     // frontend has started a turn, let it reconnect within the original
     // deadline. Never start work for an unacknowledged, closed document.
@@ -351,7 +370,11 @@ api.on("FRONTEND_SESSION_CLOSED", ({ frontendSessionId }, userId) => {
     }
 });
 api.on("GENERATION_ENDED", (event, userId) => {
-    if (!userId || !event.frontendSessionId || !supported.has(event.generationType) || !event.messageId || event.error) return;
+    if (!userId || !supported.has(event.generationType)) return;
+    const session = automated.finishOrigin(event,userId);
+    if (!session || !event.messageId || event.error) return;
+    event = {...event,frontendSessionId:session};
+    if (automated.post(event,userId)) return;
     const { generationId, chatId, messageId, generationType } = event;
     publish({ type: "post", generationId, chatId, messageId, generationType }, userId, event.frontendSessionId);
 });

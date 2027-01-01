@@ -330,3 +330,98 @@ test("an acknowledged pre-pass survives reconnect within its existing deadline a
     assert.match(f.sent.at(-1).msg.error,/Preparation ended/);
     assert.equal(f.files.size,0);
 });
+
+async function sleepingGame() {
+    const f = fixture({AbortController,structuredClone,console});
+    const hero = {id:"hero",name:"Skye",resources:[{id:"hp",name:"Health",value:20,min:0,max:25}]};
+    f.files.set("userchats/main.json",JSON.stringify({version:1,data:{manager:{data:{characters:[hero]}}}}));
+    f.files.set("usersettings.json",JSON.stringify({version:1,data:{enabled:true,deep_context:false}}));
+    f.read = () => JSON.parse(f.files.get("userchats/main.json"));
+    f.host.personas = {getActive:async()=>({id:"p",name:"Skye"})};
+    f.host.connections = {list:async()=>[{id:"local",name:"Local",model:"test"}]};
+    f.host.macros = {resolve:async text=>({text})};
+    f.host.world_books = {getActivated:async()=>[]};
+    f.calls = [];
+    f.host.generate = {quiet:async req=>{
+        f.calls.push(req.connection_id);
+        return {content:f.reply || "<nothing/>"};
+    }};
+    await f.receive({type:"gameSession",chatId:"main",activeId:"local"},"user","tab");
+    f.events.FRONTEND_SESSION_CLOSED(ctx,"user");
+    return f;
+}
+
+test("a screen lock before HTTP session capture still saves both passes and the message log exactly once",async()=>{
+    const f=await sleepingGame();
+    const origin={...ctx,frontendSessionId:undefined};
+    await f.prepare(origin);
+    assert.deepEqual(f.calls,["local"]);
+    assert.equal(f.read().version,2);
+    f.reply='<change_values><char>Skye</char><resource name="Health" delta="-3"/></change_values>';
+    f.host.chat.getMessages=async()=>[{id:"action",is_user:true,content:"Try"},{id:"reply",content:"Skye stumbles on the ledge and catches her balance just before the path gives way. Gravel skitters into the valley and Skye drops to one knee."}];
+    const event={...origin,generationId:"g1",messageId:"reply"};
+    f.events.GENERATION_ENDED(event,"user");
+    f.events.GENERATION_ENDED(event,"user");
+    for(let i=0; i<20 && f.read().version<3; i++) await new Promise(r=>setImmediate(r));
+    const saved=f.read();
+    assert.deepEqual(f.calls,["local","local"]);
+    assert.equal(saved.version,3);
+    assert.equal(saved.data.manager.data.characters[0].resources[0].value,17);
+    assert.match(JSON.stringify(saved.data.records.reply.gm_log),/Health/);
+    assert.equal(f.sent.filter(x=>x.msg.type==="processed" && x.tab==="tab" && x.user==="user").length,2);
+});
+
+test("a missing generation origin cannot select another chat, a preview, or an ambiguous tab",async()=>{
+    const f=await sleepingGame();
+    const origin={...ctx,frontendSessionId:undefined};
+    await f.prepare({...origin,dryRun:true});
+    await f.prepare({...origin,userId:"other"});
+    await f.prepare({...origin,chatId:"other"});
+    await f.receive({type:"gameSession",chatId:"main",activeId:"local"},"user","tab");
+    await f.receive({type:"gameSession",chatId:"main",activeId:"local"},"user","second");
+    f.events.FRONTEND_SESSION_CLOSED(ctx,"user");
+    f.events.FRONTEND_SESSION_CLOSED({frontendSessionId:"second"},"user");
+    await f.prepare(origin);
+    f.events.GENERATION_ENDED({...origin,messageId:"stray",generationId:"g2"},"user");
+    await new Promise(r=>setImmediate(r));
+    assert.deepEqual(f.calls,[]);
+    assert.equal(f.read().version,1);
+});
+
+test("canceling a background generation discards its late model result",async()=>{
+    const f=await sleepingGame(), abort=new AbortController();
+    const reply=Promise.withResolvers(), started=Promise.withResolvers();
+    f.host.generate.quiet=()=>{started.resolve();return reply.promise;};
+    const pending=f.prepare(ctx,abort.signal);
+    await started.promise;
+    abort.abort();
+    assert.equal(await pending,ctx);
+    reply.resolve({content:"<nothing/>"});
+    await new Promise(r=>setImmediate(r));
+    assert.equal(f.read().version,1);
+    assert.equal(f.sent.filter(e=>e.msg.type==="processed").length,1);
+});
+
+test("reopening a chat retires its previous closed tab without duplicating a paid call",async()=>{
+    const f=await sleepingGame();
+    await f.receive({type:"gameSession",chatId:"main",activeId:"local"},"user","fresh");
+    f.events.FRONTEND_SESSION_CLOSED({frontendSessionId:"fresh"},"user");
+    const origin={...ctx,frontendSessionId:undefined};
+    await f.prepare(origin);
+    await f.prepare(origin);
+    assert.deepEqual(f.calls,["local"]);
+    assert.deepEqual(f.sent.map(row=>row.tab),["fresh"]);
+    const ticket=f.sent[0].msg.ticket;
+    await f.receive({type:"resume",ids:[]},"user","fresh");
+    assert.equal(f.sent.at(-1).msg.ticket,ticket);
+    assert.equal(f.sent.at(-1).msg.replayed,true);
+    assert.equal(f.read().version,2);
+});
+
+test("paused automatic tracking stays paused in a sleeping document",async()=>{
+    const f=await sleepingGame();
+    f.files.set("usersettings.json",JSON.stringify({version:2,data:{enabled:false}}));
+    await f.prepare(ctx);
+    assert.deepEqual(f.calls,[]);
+    assert.equal(f.read().version,1);
+});

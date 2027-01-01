@@ -6855,54 +6855,6 @@ function createGame(host, $, notify) {
         extension_settings = {};
       }
     });
-    function fadeOutRemove($el, ms = 160) {
-      if (!$el || !$el.length || $el.hasClass("gm_fade_out")) return;
-      $el.addClass("gm_fade_out");
-      setTimeout(() => $el.remove(), ms);
-    }
-    var init_fx = __esm({
-      "util/fx.js"() {
-      }
-    });
-    function confirmAction({ title = "Are you sure?", message = "", confirmLabel = " Continue", cancelLabel = " Go back", danger = true } = {}) {
-      return new Promise((resolve) => {
-        const overlay = $("<div>").addClass("gm_modal_overlay gm_confirm_overlay");
-        const dialog = $("<div>").addClass("gm_modal gm_confirm_modal");
-        const done = (ok2) => {
-          $(document).off("keydown.gm_confirm");
-          fadeOutRemove(overlay);
-          resolve(ok2);
-        };
-        const head = $("<div>").addClass("gm_confirm_head").append(
-          $("<div>").addClass("gm_confirm_badge").toggleClass("gm_confirm_danger_bg", !!danger).append($("<i>").addClass("fa-solid fa-triangle-exclamation")),
-          $("<b>").addClass("gm_confirm_title").text(title)
-        );
-        const cancel = $("<div>").addClass("menu_button gm_confirm_back").append(
-          $("<i>").addClass("fa-solid fa-arrow-left"),
-          $("<span>").text(cancelLabel)
-        );
-        cancel.on("click", () => done(false));
-        const ok = $("<div>").addClass("menu_button").toggleClass("gm_confirm_danger", !!danger).append($("<i>").addClass("fa-solid fa-check"), $("<span>").text(confirmLabel));
-        ok.on("click", () => done(true));
-        dialog.append(
-          head,
-          message ? $("<div>").addClass("gm_modal_hint gm_confirm_msg").text(message) : null,
-          $("<div>").addClass("gm_modal_actions").append(cancel, ok)
-        );
-        overlay.append(dialog).appendTo("#gm_host");
-        overlay.on("mousedown", (e) => {
-          if (e.target === overlay[0]) done(false);
-        });
-        $(document).on("keydown.gm_confirm", (e) => {
-          if (e.key === "Escape") done(false);
-        });
-      });
-    }
-    var init_confirmModal = __esm({
-      "ui/confirmModal.js"() {
-        init_fx();
-      }
-    });
     var extensionName, CHARACTER_STATES;
     var init_constants = __esm({
       "core/constants.js"() {
@@ -6948,6 +6900,248 @@ function createGame(host, $, notify) {
       "core/debug.js"() {
         init_context();
         init_constants();
+      }
+    });
+    function globals() {
+      return extension_settings[extensionName] || {};
+    }
+    function chatBucket(create = false) {
+      const st = getContext();
+      if (!st?.chatMetadata || !st.getCurrentChatId?.()) return null;
+      const gm = st.chatMetadata.game_manager;
+      if (!gm && !create) return null;
+      const store2 = gm || (st.chatMetadata.game_manager = {});
+      if (!store2.features && !create) return null;
+      if (!store2.features || typeof store2.features !== "object") store2.features = { mode: null, overrides: {} };
+      if (!store2.features.overrides || typeof store2.features.overrides !== "object") store2.features.overrides = {};
+      return store2.features;
+    }
+    function saveChat() {
+      try {
+        const st = getContext();
+        if (typeof st.saveMetadataDebounced === "function") st.saveMetadataDebounced();
+        else st.saveMetadata?.();
+      } catch (e) {
+        console.error("[Game Manager] saving chat features failed:", e);
+      }
+    }
+    function hasChat() {
+      return !!getContext()?.getCurrentChatId?.();
+    }
+    function getChatMode() {
+      const m = chatBucket()?.mode;
+      return FEATURE_MODES[m] ? m : null;
+    }
+    function getEffectiveMode() {
+      const m = getChatMode() ?? globals().default_mode;
+      return FEATURE_MODES[m] ? m : "custom";
+    }
+    function getOverrides() {
+      return { ...chatBucket()?.overrides || {} };
+    }
+    function modeValue(key3) {
+      const preset = FEATURE_MODES[getEffectiveMode()].values;
+      return key3 in preset ? !!preset[key3] : globals()[key3] !== false;
+    }
+    function getFeature(key3) {
+      const o = chatBucket()?.overrides;
+      if (o && key3 in o) return !!o[key3];
+      return modeValue(key3);
+    }
+    function setChatMode(mode) {
+      const b = chatBucket(true);
+      if (!b) return false;
+      b.mode = FEATURE_MODES[mode] ? mode : null;
+      b.overrides = {};
+      saveChat();
+      return true;
+    }
+    function setFeatureOverride(key3, value) {
+      if (!OVERRIDABLE_KEYS.includes(key3)) return false;
+      const b = chatBucket(true);
+      if (!b) return false;
+      if (!!value === modeValue(key3)) delete b.overrides[key3];
+      else b.overrides[key3] = !!value;
+      saveChat();
+      return true;
+    }
+    function resetChatFeatures() {
+      const b = chatBucket();
+      if (!b) return;
+      b.mode = null;
+      b.overrides = {};
+      saveChat();
+    }
+    function getContestRulesets() {
+      const r = chatBucket()?.contest;
+      return r && typeof r === "object" ? r : null;
+    }
+    function setContestRulesets(rulesets) {
+      const b = chatBucket(true);
+      if (!b) return false;
+      if (rulesets && typeof rulesets === "object" && Object.keys(rulesets).length) b.contest = rulesets;
+      else delete b.contest;
+      saveChat();
+      return true;
+    }
+    function getQuickBattle() {
+      return chatBucket()?.quick === true;
+    }
+    function setQuickBattle(on) {
+      const b = chatBucket(true);
+      if (!b) return false;
+      if (on) b.quick = true;
+      else delete b.quick;
+      saveChat();
+      return true;
+    }
+    function getRouterCold() {
+      const r = chatBucket()?.router;
+      return r && typeof r === "object" && r.cold === true ? { cold: true, seen: Array.isArray(r.seen) ? r.seen : [] } : null;
+    }
+    function setRouterCold(cold, seen = []) {
+      const b = chatBucket(true);
+      if (!b) return false;
+      if (cold) b.router = { cold: true, seen: [...seen] };
+      else delete b.router;
+      saveChat();
+      return true;
+    }
+    function containerEnabled(container) {
+      const tab = TAB_TOGGLES.find((t) => t.containers.includes(container));
+      return !tab || getFeature(tab.key);
+    }
+    function tabEnabled(key3) {
+      return getFeature(key3);
+    }
+    function gmSettings() {
+      const s = globals();
+      if (_proxyTarget !== s) {
+        _proxyTarget = s;
+        _proxy = new Proxy(s, _handler);
+      }
+      return _proxy;
+    }
+    function automation() {
+      const saved2 = chatBucket()?.automation;
+      return {
+        autoExtend: saved2?.autoExtend === true,
+        encounters: saved2?.encounters === true,
+        chance: Math.min(100, Math.max(1, Math.trunc(Number(saved2?.chance) || 15))),
+        limit: Math.min(12, Math.max(1, Math.trunc(Number(saved2?.limit) || 3))),
+        theme: String(saved2?.theme || "").slice(0, 200)
+      };
+    }
+    function configureAutomation(options) {
+      const bucket = chatBucket(true);
+      if (!bucket) return;
+      bucket.automation = { ...automation(), ...options };
+      saveChat();
+    }
+    var FEATURE_LABELS, CHAT_FEATURE_KEYS, OPT_IN, TAB_TOGGLES, OVERRIDABLE_KEYS, ALL_ON, RPG_OFF, NO_BONDS, FEATURE_MODES, _handler, _proxy, _proxyTarget;
+    var init_features = __esm({
+      "core/features.js"() {
+        init_context();
+        init_constants();
+        FEATURE_LABELS = {
+          feature_warnings: "Warnings",
+          feature_dice: "Dice rolls",
+          feature_transactions: "Transactions",
+          feature_enemies: "Enemies",
+          feature_combat: "Combat Mode",
+          feature_ally_ai: "Ally AI",
+          feature_rewrite: "Action rewrite",
+          feature_skill_suggest: "Skill suggestions",
+          feature_progression: "Progression",
+          feature_skill_tree: "Skill Trees",
+          feature_death: "Permadeath",
+          feature_roster_rotation: "Roster rotation",
+          feature_wi_ordering: "Activate party lore",
+          feature_bonds: "Bonds",
+          feature_chrono: "Time (clock, schedules, plans)"
+        };
+        CHAT_FEATURE_KEYS = Object.keys(FEATURE_LABELS);
+        OPT_IN = ["feature_roster_rotation", "feature_wi_ordering"];
+        TAB_TOGGLES = [
+          { key: "tab_inventory", label: "Inventory", containers: ["inventory"] },
+          { key: "tab_skills", label: "Skills", containers: ["skills"] },
+          { key: "tab_passives", label: "Passives", containers: ["passives"] },
+          { key: "tab_statuses", label: "Statuses", containers: ["statuses"] },
+          { key: "tab_shared", label: "Resource Manager", containers: ["sharedResources"] },
+          { key: "tab_custom", label: "Custom", containers: ["custom"] }
+        ];
+        OVERRIDABLE_KEYS = [...CHAT_FEATURE_KEYS, ...TAB_TOGGLES.map((t) => t.key)];
+        ALL_ON = Object.fromEntries(OVERRIDABLE_KEYS.filter((k) => !OPT_IN.includes(k)).map((k) => [k, true]));
+        RPG_OFF = {
+          feature_dice: false,
+          feature_enemies: false,
+          feature_combat: false,
+          feature_ally_ai: false,
+          feature_skill_suggest: false,
+          feature_progression: false,
+          feature_skill_tree: false,
+          feature_death: false
+        };
+        NO_BONDS = { feature_bonds: false };
+        FEATURE_MODES = {
+          custom: { label: "Custom", values: {} },
+          rpg: {
+            label: "RPG",
+            values: { ...ALL_ON, ...NO_BONDS }
+          },
+          romance: {
+            label: "Romance",
+            values: {
+              ...RPG_OFF,
+              feature_transactions: false,
+              tab_inventory: false,
+              tab_skills: false,
+              tab_passives: false,
+              tab_shared: false,
+              feature_warnings: true,
+              feature_rewrite: true,
+              feature_bonds: true,
+              feature_chrono: true,
+              tab_statuses: true,
+              tab_custom: true
+            }
+          },
+          slice_of_life: {
+            label: "Slice of life",
+            values: {
+              ...RPG_OFF,
+              feature_dice: true,
+              feature_transactions: true,
+              feature_warnings: true,
+              feature_rewrite: true,
+              feature_bonds: true,
+              feature_chrono: true,
+              tab_inventory: true,
+              tab_skills: false,
+              tab_passives: false,
+              tab_statuses: true,
+              tab_shared: true,
+              tab_custom: true
+            }
+          },
+          survival: {
+            label: "Survival",
+            values: {
+              ...ALL_ON,
+              ...NO_BONDS,
+              feature_progression: false,
+              feature_skill_tree: false
+            }
+          }
+        };
+        _handler = {
+          get(target, key3) {
+            if (typeof key3 === "string" && OVERRIDABLE_KEYS.includes(key3)) return getFeature(key3);
+            return target[key3];
+          }
+        };
+        _proxy = null;
+        _proxyTarget = null;
       }
     });
     function genId() {
@@ -7687,7 +7881,7 @@ function createGame(host, $, notify) {
       return b;
     }
     function parseEffects(text, defs, step = BOND_DEFAULT_STEP) {
-      const effects = {};
+      const effects2 = {};
       const unknown = [];
       const re = /([^,;:=+\-−\d][^,;:=+\-−\d]*?)\s*[:=]?\s*([+\-−]?)\s*(\d+(?:\.\d+)?)/g;
       let m;
@@ -7698,13 +7892,13 @@ function createGame(host, $, notify) {
           continue;
         }
         const n = Math.round(Number(m[3])) * (m[2] === "-" || m[2] === "−" ? -1 : 1);
-        effects[def.id] = clamp((effects[def.id] || 0) + n, -step, step);
+        effects2[def.id] = clamp((effects2[def.id] || 0) + n, -step, step);
       }
-      for (const k of Object.keys(effects)) if (!effects[k]) delete effects[k];
-      return { effects, unknown };
+      for (const k of Object.keys(effects2)) if (!effects2[k]) delete effects2[k];
+      return { effects: effects2, unknown };
     }
-    function formatEffects(effects, defs) {
-      return defs.filter((x) => effects?.[x.id]).map((x) => `${x.name} ${effects[x.id] > 0 ? "+" : ""}${effects[x.id]}`).join(", ");
+    function formatEffects(effects2, defs) {
+      return defs.filter((x) => effects2?.[x.id]).map((x) => `${x.name} ${effects2[x.id] > 0 ? "+" : ""}${effects2[x.id]}`).join(", ");
     }
     function shift(bond, defId, delta) {
       const before = bond.values[defId] ?? 0;
@@ -7730,7 +7924,7 @@ function createGame(host, $, notify) {
     function warmth(d, shifts) {
       return bondDefs(d).reduce((sum, def) => sum + (Number(def.weight) || 0) * (shifts[def.id] || 0), 0);
     }
-    function setBondStatus(d, c, { name, effect, ends, note } = {}, now = 0) {
+    function setBondStatus(d, c, { name, effect: effect2, ends, note } = {}, now = 0) {
       const cfg = bondConfig(d);
       const defs = cfg.defs;
       if (!defs.length || !String(name ?? "").trim()) return null;
@@ -7742,8 +7936,8 @@ function createGame(host, $, notify) {
         bond.statuses.push(status);
       }
       const before = JSON.stringify([status.effects, status.ends, status.note]);
-      if (effect !== void 0 && effect !== null && String(effect).trim() !== "") {
-        status.effects = parseEffects(effect, defs, cfg.step).effects;
+      if (effect2 !== void 0 && effect2 !== null && String(effect2).trim() !== "") {
+        status.effects = parseEffects(effect2, defs, cfg.step).effects;
         status.effect = formatEffects(status.effects, defs);
       }
       if (ends !== void 0 && String(ends).trim()) status.ends = String(ends).trim().slice(0, 200);
@@ -9357,7 +9551,7 @@ function createGame(host, $, notify) {
           },
           // AI-facing: create/update a TEMPORARY per-character status by name
           // (Dazed, Drunk, Inspired...). Removed via removeStatusByName when it ends.
-          updateStatus(characterId, { name, modifiers, effect } = {}) {
+          updateStatus(characterId, { name, modifiers, effect: effect2 } = {}) {
             if (!name) return false;
             const char = this.getSheet(characterId);
             if (!char) return false;
@@ -9368,7 +9562,7 @@ function createGame(host, $, notify) {
               char.statuses.push(entry);
             }
             if (modifiers !== void 0 && modifiers !== "") entry.modifiers = modifiers;
-            if (effect !== void 0 && effect !== "") entry.effect = effect;
+            if (effect2 !== void 0 && effect2 !== "") entry.effect = effect2;
             this.emitChange("update_status");
             return true;
           },
@@ -9513,248 +9707,6 @@ function createGame(host, $, notify) {
             this.emitChange("clear_thread");
           }
         };
-      }
-    });
-    function globals() {
-      return extension_settings[extensionName] || {};
-    }
-    function chatBucket(create = false) {
-      const st = getContext();
-      if (!st?.chatMetadata || !st.getCurrentChatId?.()) return null;
-      const gm = st.chatMetadata.game_manager;
-      if (!gm && !create) return null;
-      const store2 = gm || (st.chatMetadata.game_manager = {});
-      if (!store2.features && !create) return null;
-      if (!store2.features || typeof store2.features !== "object") store2.features = { mode: null, overrides: {} };
-      if (!store2.features.overrides || typeof store2.features.overrides !== "object") store2.features.overrides = {};
-      return store2.features;
-    }
-    function saveChat() {
-      try {
-        const st = getContext();
-        if (typeof st.saveMetadataDebounced === "function") st.saveMetadataDebounced();
-        else st.saveMetadata?.();
-      } catch (e) {
-        console.error("[Game Manager] saving chat features failed:", e);
-      }
-    }
-    function hasChat() {
-      return !!getContext()?.getCurrentChatId?.();
-    }
-    function getChatMode() {
-      const m = chatBucket()?.mode;
-      return FEATURE_MODES[m] ? m : null;
-    }
-    function getEffectiveMode() {
-      const m = getChatMode() ?? globals().default_mode;
-      return FEATURE_MODES[m] ? m : "custom";
-    }
-    function getOverrides() {
-      return { ...chatBucket()?.overrides || {} };
-    }
-    function modeValue(key3) {
-      const preset = FEATURE_MODES[getEffectiveMode()].values;
-      return key3 in preset ? !!preset[key3] : globals()[key3] !== false;
-    }
-    function getFeature(key3) {
-      const o = chatBucket()?.overrides;
-      if (o && key3 in o) return !!o[key3];
-      return modeValue(key3);
-    }
-    function setChatMode(mode) {
-      const b = chatBucket(true);
-      if (!b) return false;
-      b.mode = FEATURE_MODES[mode] ? mode : null;
-      b.overrides = {};
-      saveChat();
-      return true;
-    }
-    function setFeatureOverride(key3, value) {
-      if (!OVERRIDABLE_KEYS.includes(key3)) return false;
-      const b = chatBucket(true);
-      if (!b) return false;
-      if (!!value === modeValue(key3)) delete b.overrides[key3];
-      else b.overrides[key3] = !!value;
-      saveChat();
-      return true;
-    }
-    function resetChatFeatures() {
-      const b = chatBucket();
-      if (!b) return;
-      b.mode = null;
-      b.overrides = {};
-      saveChat();
-    }
-    function getContestRulesets() {
-      const r = chatBucket()?.contest;
-      return r && typeof r === "object" ? r : null;
-    }
-    function setContestRulesets(rulesets) {
-      const b = chatBucket(true);
-      if (!b) return false;
-      if (rulesets && typeof rulesets === "object" && Object.keys(rulesets).length) b.contest = rulesets;
-      else delete b.contest;
-      saveChat();
-      return true;
-    }
-    function getQuickBattle() {
-      return chatBucket()?.quick === true;
-    }
-    function setQuickBattle(on) {
-      const b = chatBucket(true);
-      if (!b) return false;
-      if (on) b.quick = true;
-      else delete b.quick;
-      saveChat();
-      return true;
-    }
-    function getRouterCold() {
-      const r = chatBucket()?.router;
-      return r && typeof r === "object" && r.cold === true ? { cold: true, seen: Array.isArray(r.seen) ? r.seen : [] } : null;
-    }
-    function setRouterCold(cold, seen = []) {
-      const b = chatBucket(true);
-      if (!b) return false;
-      if (cold) b.router = { cold: true, seen: [...seen] };
-      else delete b.router;
-      saveChat();
-      return true;
-    }
-    function containerEnabled(container) {
-      const tab = TAB_TOGGLES.find((t) => t.containers.includes(container));
-      return !tab || getFeature(tab.key);
-    }
-    function tabEnabled(key3) {
-      return getFeature(key3);
-    }
-    function gmSettings() {
-      const s = globals();
-      if (_proxyTarget !== s) {
-        _proxyTarget = s;
-        _proxy = new Proxy(s, _handler);
-      }
-      return _proxy;
-    }
-    function automation() {
-      const saved2 = chatBucket()?.automation;
-      return {
-        autoExtend: saved2?.autoExtend === true,
-        encounters: saved2?.encounters === true,
-        chance: Math.min(100, Math.max(1, Math.trunc(Number(saved2?.chance) || 15))),
-        limit: Math.min(12, Math.max(1, Math.trunc(Number(saved2?.limit) || 3))),
-        theme: String(saved2?.theme || "").slice(0, 200)
-      };
-    }
-    function configureAutomation(options) {
-      const bucket = chatBucket(true);
-      if (!bucket) return;
-      bucket.automation = { ...automation(), ...options };
-      saveChat();
-    }
-    var FEATURE_LABELS, CHAT_FEATURE_KEYS, OPT_IN, TAB_TOGGLES, OVERRIDABLE_KEYS, ALL_ON, RPG_OFF, NO_BONDS, FEATURE_MODES, _handler, _proxy, _proxyTarget;
-    var init_features = __esm({
-      "core/features.js"() {
-        init_context();
-        init_constants();
-        FEATURE_LABELS = {
-          feature_warnings: "Warnings",
-          feature_dice: "Dice rolls",
-          feature_transactions: "Transactions",
-          feature_enemies: "Enemies",
-          feature_combat: "Combat Mode",
-          feature_ally_ai: "Ally AI",
-          feature_rewrite: "Action rewrite",
-          feature_skill_suggest: "Skill suggestions",
-          feature_progression: "Progression",
-          feature_skill_tree: "Skill Trees",
-          feature_death: "Permadeath",
-          feature_roster_rotation: "Roster rotation",
-          feature_wi_ordering: "Activate party lore",
-          feature_bonds: "Bonds",
-          feature_chrono: "Time (clock, schedules, plans)"
-        };
-        CHAT_FEATURE_KEYS = Object.keys(FEATURE_LABELS);
-        OPT_IN = ["feature_roster_rotation", "feature_wi_ordering"];
-        TAB_TOGGLES = [
-          { key: "tab_inventory", label: "Inventory", containers: ["inventory"] },
-          { key: "tab_skills", label: "Skills", containers: ["skills"] },
-          { key: "tab_passives", label: "Passives", containers: ["passives"] },
-          { key: "tab_statuses", label: "Statuses", containers: ["statuses"] },
-          { key: "tab_shared", label: "Resource Manager", containers: ["sharedResources"] },
-          { key: "tab_custom", label: "Custom", containers: ["custom"] }
-        ];
-        OVERRIDABLE_KEYS = [...CHAT_FEATURE_KEYS, ...TAB_TOGGLES.map((t) => t.key)];
-        ALL_ON = Object.fromEntries(OVERRIDABLE_KEYS.filter((k) => !OPT_IN.includes(k)).map((k) => [k, true]));
-        RPG_OFF = {
-          feature_dice: false,
-          feature_enemies: false,
-          feature_combat: false,
-          feature_ally_ai: false,
-          feature_skill_suggest: false,
-          feature_progression: false,
-          feature_skill_tree: false,
-          feature_death: false
-        };
-        NO_BONDS = { feature_bonds: false };
-        FEATURE_MODES = {
-          custom: { label: "Custom", values: {} },
-          rpg: {
-            label: "RPG",
-            values: { ...ALL_ON, ...NO_BONDS }
-          },
-          romance: {
-            label: "Romance",
-            values: {
-              ...RPG_OFF,
-              feature_transactions: false,
-              tab_inventory: false,
-              tab_skills: false,
-              tab_passives: false,
-              tab_shared: false,
-              feature_warnings: true,
-              feature_rewrite: true,
-              feature_bonds: true,
-              feature_chrono: true,
-              tab_statuses: true,
-              tab_custom: true
-            }
-          },
-          slice_of_life: {
-            label: "Slice of life",
-            values: {
-              ...RPG_OFF,
-              feature_dice: true,
-              feature_transactions: true,
-              feature_warnings: true,
-              feature_rewrite: true,
-              feature_bonds: true,
-              feature_chrono: true,
-              tab_inventory: true,
-              tab_skills: false,
-              tab_passives: false,
-              tab_statuses: true,
-              tab_shared: true,
-              tab_custom: true
-            }
-          },
-          survival: {
-            label: "Survival",
-            values: {
-              ...ALL_ON,
-              ...NO_BONDS,
-              feature_progression: false,
-              feature_skill_tree: false
-            }
-          }
-        };
-        _handler = {
-          get(target, key3) {
-            if (typeof key3 === "string" && OVERRIDABLE_KEYS.includes(key3)) return getFeature(key3);
-            return target[key3];
-          }
-        };
-        _proxy = null;
-        _proxyTarget = null;
       }
     });
     function settings2() {
@@ -9926,6 +9878,1346 @@ function createGame(host, $, notify) {
             const d = stateManager.getData();
             const levels = (d.characters || []).map((c) => this.trackOf(c).level);
             return levels.length ? Math.round(levels.reduce((a, b) => a + b, 0) / levels.length) : 1;
+          }
+        };
+      }
+    });
+    var skillGuidelines;
+    var init_skillGuidelines = __esm({
+      "core/skillGuidelines.js"() {
+        skillGuidelines = () => [
+          "SKILL WRITING GUIDELINES — apply to ground every skill, active effect, combat passive, item and consumable:",
+          "- LEVEL 1 BALANCE: base Health is 100 (range 0-100) at level 1 — a level-1 skill typically deals 5-15 damage or heals a similar amount, so fights last several turns. Level-1 attribute values normally average around 5 per attribute (a total budget of about 20 across all attributes), with a focused specialist pushing one attribute to 6-8 at the cost of the others. These are defaults, not laws: gritty or survival settings run lower, high-power settings higher; mirror reference characters and the existing party when they are given, and when the prompt supplies an explicit attribute budget or level table, follow THAT over these numbers.",
+          '- NO AMBIGUITY: never "some damage", "a bit", "moderate", "chance to" — every effect states exact numbers a player can resolve at the table without asking.',
+          '- Base value first: state the concrete baseline, e.g. "deals 10 damage", "heals 8", "grants +2 Aim".',
+          `- SCALING IS THE CORE OF EVERY SKILL: state what it SCALES with FIRST-class importance — name the attribute(s) and the step, e.g. "deals 10 damage, +3 per point of Strength" or "+1 per 2 Dexterity". A skill MAY scale with MULTIPLE attributes at once — state each one and its step separately ("deals 2d6 damage, +1 per point of Strength AND +1 per 2 Dexterity", "heals 5 + half the caster's Wisdom + 1 per 3 Intelligence"). Every non-flat component of a skill names its attribute: no scaling means the skill stays flat forever, which must be a deliberate choice, not an omission.`,
+          '- Quantify everything that matters: range, targets, area, duration ("30 feet", "2 targets", "lasts 3 turns").',
+          `- DICE, NOT GUESSES: when an effect's power should vary, use real dice notation instead of inventing a number — "2d6+3 damage" instead of "about 10 damage", "1d10" for 1-10. The engine rolls true random dice (1d20, 2d6+3, (2d10)*2 all work); scaling steps may be dice too ("+1d4 per point of Power"). Percentage chances become coin dice: 50% = 1d2, 25% = 1d4, 10% = 1d10 (result 1 = trigger).`,
+          '- Name resource costs explicitly, with the amount ("costs 10 Mana", "spends 1 Ammo per shot").',
+          "- Trade-offs read as numbers too: what it costs, what it risks, and what it deliberately does NOT do.",
+          '- ALWAYS STATE FAILURE CHANCE: the engine assumes by default that any effect CAN fail and resolves it with a roll, so an effect that can never fail must say so explicitly ("cannot fail", "always hits", "guaranteed"). Anything with a risk of failure states the exact chance or roll needed ("70% chance to hit", "fails on a roll below 8").',
+          "- Passives and items follow the same rules: a passive states its constant bonus and when it applies; an item or consumable states its effect, uses/charges, and whether its effect can fail. No passive or item is exempt from the failure-chance rule."
+        ].join("\n");
+      }
+    });
+    function checkModelReply(response) {
+      const text = typeof response === "string" ? response : response?.content;
+      const declined = response?.refusal || /^(content_filter|safety|refusal)$/i.test(response?.finish_reason);
+      const prefix = /^\s*(?:(?:I[’']m sorry|I apologize|Sorry)[,.! ]+(?:but )?)?I (?:can(?:not|[’']t)|won[’']t|am unable to) (?:assist|help|comply|fulfi[l]+|provide|generate|respond|continue|process|write|complete|create)\b/i;
+      if (declined || prefix.test(text)) {
+        const detail = String(response?.refusal || text || "").trim().slice(0, 1200);
+        throw new Error("Model refused the request." + (detail ? " " + detail : ""));
+      }
+      return text;
+    }
+    var init_reply = __esm({
+      "host/reply.js"() {
+      }
+    });
+    async function generateFor(feature, messages, { stream = false, onChunk, parts } = {}) {
+      const host2 = getContext();
+      try {
+        const response = await host2.call("generate", {
+          feature,
+          messages,
+          stream,
+          parts,
+          activeId: host2.turnConnection || host2.activeConnection()
+        }, onChunk);
+        return checkModelReply(response);
+      } catch (error) {
+        if (host2.alive()) {
+          gmNotify(error.message || "Game Manager generation failed.", "error");
+          if (error instanceof Error) error.reported = true;
+        }
+        throw error;
+      }
+    }
+    var init_connectionService = __esm({
+      "util/connectionService.js"() {
+        init_context();
+        init_reply();
+        init_debug();
+      }
+    });
+    async function getPersonaDescription() {
+      return getContext().persona?.description || "";
+    }
+    async function activateWorldInfo(byBook) {
+      try {
+        const entries = await getContext().call("lore");
+        const groups = /* @__PURE__ */ Object.create(null);
+        const plain = [];
+        for (const { book, outlet, content } of entries) {
+          const name = byBook ? book : outlet;
+          if (name) (groups[name] ||= []).push(content);
+          else plain.push(content);
+        }
+        return { wiText: plain.join("\n"), outletEntries: groups };
+      } catch (e) {
+        logDebug("World book activation unavailable", e.message);
+        return { wiText: "", outletEntries: {} };
+      }
+    }
+    async function buildDeepContext(_extraText = "", opts = {}) {
+      const st = getContext();
+      const parts = [];
+      const char = st.characters?.[st.characterId];
+      logDebug(`loreContext: character lookup — characterId=${st.characterId}, found=${!!char}, name=${char?.name || "(none)"}, description=${char?.description ? `${String(char.description).length} chars` : "empty"}`);
+      if (char) {
+        const cardLines = [
+          char.name ? `<name>${char.name}</name>` : "",
+          char.description ? `<description>${String(char.description).slice(0, MAX_CARD_FIELD)}</description>` : "",
+          char.scenario ? `<scenario>${String(char.scenario).slice(0, MAX_NOTE)}</scenario>` : ""
+        ].filter(Boolean);
+        if (cardLines.length) parts.push(`CHARACTER CARD:
+${cardLines.join("\n")}`);
+      }
+      if (st?.name1) {
+        const personaLines = [`USER PERSONA: ${st.name1}`];
+        const personaDesc = await getPersonaDescription();
+        if (personaDesc) personaLines.push(personaDesc.slice(0, MAX_NOTE));
+        parts.push(personaLines.join("\n"));
+      }
+      const note = st?.chatMetadata?.note_prompt;
+      if (note) parts.push(`AUTHOR'S NOTE: ${String(note).slice(0, MAX_NOTE)}`);
+      const s = extension_settings[extensionName] || {};
+      const outletMode = String(s.deep_context_outlet_mode || "blacklist");
+      const showAll = !!opts.showAll && !!s.deep_context_wizard_show_all;
+      let wi = "";
+      let outletsText = "";
+      if (outletMode !== "off" || showAll) {
+        const result = await activateWorldInfo(s.deep_context_filter_by === "book");
+        wi = result.wiText;
+        const list = String(s.deep_context_outlet_list || "").split(",").map((t) => t.trim().toLowerCase()).filter(Boolean);
+        const kept = [];
+        for (const [name, contents] of Object.entries(result.outletEntries)) {
+          const listed = list.includes(String(name).trim().toLowerCase());
+          if (!showAll && (outletMode === "whitelist" ? !listed : listed)) {
+            logDebug(`loreContext: outlet '${name}' dropped by ${outletMode} filter.`);
+            continue;
+          }
+          const text = Array.isArray(contents) ? contents.join("\n") : String(contents || "");
+          if (text.trim()) kept.push(`<outlet name="${name}">
+${text}
+</outlet>`);
+        }
+        outletsText = kept.join("\n\n").slice(0, MAX_WI_CHARS);
+      }
+      if (wi || outletsText) {
+        parts.push(["WORLD INFO (activated):", wi, outletsText].filter(Boolean).join("\n"));
+      }
+      logDebug(`loreContext: deep context parts — card=${parts.some((p) => p.startsWith("CHARACTER CARD"))}, persona=${parts.some((p) => p.startsWith("USER PERSONA"))}, note=${parts.some((p) => p.startsWith("AUTHOR'S NOTE"))}, worldInfo=${wi ? `${wi.length} chars` : "none"}, outlets=${outletsText ? "injected" : "none"} (mode=${outletMode}${showAll ? ", showAll" : ""}) (characterId=${st?.characterId}, name1=${st?.name1 || "(none)"})`);
+      return parts.join("\n\n");
+    }
+    var MAX_CARD_FIELD, MAX_NOTE, MAX_WI_CHARS;
+    var init_loreContext = __esm({
+      "util/loreContext.js"() {
+        init_context();
+        init_constants();
+        init_debug();
+        MAX_CARD_FIELD = 5e3;
+        MAX_NOTE = 6e3;
+        MAX_WI_CHARS = 4e4;
+      }
+    });
+    function getScenario() {
+      const d = stateManager.getData();
+      if (!d.scenario || typeof d.scenario !== "object") d.scenario = { text: "", inject: false };
+      return d.scenario;
+    }
+    function getScenarioBriefText() {
+      return String(getScenario().text || "").trim().slice(0, MAX_BRIEF);
+    }
+    function setScenarioBrief({ text, inject } = {}) {
+      const sc = getScenario();
+      if (text !== void 0) sc.text = String(text);
+      if (inject !== void 0) sc.inject = !!inject;
+      stateManager.emitChange("scenario_brief");
+    }
+    function rendered() {
+      const text = getScenarioBriefText();
+      if (!text) return "";
+      try {
+        const st = getContext();
+        return substituteParams(text, { name2Override: st.characters?.[st.characterId]?.name });
+      } catch {
+        return text;
+      }
+    }
+    function scenarioBriefBlock() {
+      const text = rendered();
+      if (!text) return "";
+      return `<scenario_brief note="The scenario as defined by the player: premise, tone and rules of this world. Every judgment must fit it.">
+${text}
+</scenario_brief>`;
+    }
+    function scenarioBriefInjection() {
+      if (!getScenario().inject) return "";
+      const text = rendered();
+      return text ? `<scenario>${esc(text)}</scenario>` : "";
+    }
+    var MAX_BRIEF, esc;
+    var init_scenarioBrief = __esm({
+      "core/scenarioBrief.js"() {
+        init_context();
+        init_context();
+        init_stateManager();
+        MAX_BRIEF = 6e3;
+        esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      }
+    });
+    function wireTagEnabled(tag) {
+      if (tag === "warning") return !!gmSettings().feature_warnings;
+      if (tag === "progression") return !!gmSettings().feature_progression;
+      if (tag === "bonds" || tag === "bond") return !!gmSettings().feature_bonds;
+      if (tag === "clock") return !!gmSettings().feature_chrono;
+      if (tag === "plan") return !!gmSettings().feature_chrono && chronoConfig(stateManager.getData()).plans_on;
+      const container = TAG_CONTAINERS[tag];
+      return container ? containerEnabled(container) : true;
+    }
+    function shapeLines(lines) {
+      return lines.filter((l) => {
+        const m = /^<(\w+)/.exec(l);
+        return !m || wireTagEnabled(m[1]);
+      }).join("\n");
+    }
+    function responseShape(card) {
+      return shapeLines(card ? RESPONSE_SHAPE_LINES : RESPONSE_SHAPE_LINES.filter((l) => l !== CARD_SHAPE_LINE));
+    }
+    function fieldKeysFor(type) {
+      return GM_SCHEMA[type].fields.map((f) => f.key);
+    }
+    function promptContainers() {
+      return CHARACTER_CONTAINERS.filter((c) => containerEnabled(c));
+    }
+    function entryFieldShapes() {
+      const shapes = promptContainers().map((c) => {
+        const type = CONTAINER_TYPES[c];
+        const extra = type === "passive" ? " (ptype: special|stat)" : "";
+        return `${type} {${fieldKeysFor(type)}}${extra}`;
+      });
+      const off = CHARACTER_CONTAINERS.filter((c) => !containerEnabled(c)).map((c) => CONTAINER_TYPES[c]);
+      return `ENTRY FIELD SHAPES: ${shapes.join(", ")}. always_inject=true ONLY on the rare entry the story needs in view EVERY turn (e.g. a worn outfit in a romance, money in a heist).` + (off.length ? ` NOT TRACKED in this chat (never propose): ${off.join(", ")}.` : "");
+    }
+    function recentChatLines(count2) {
+      const n = Math.max(0, Math.trunc(Number(count2) || 0));
+      if (!n) return [];
+      const chat = Array.isArray(getContext()?.chat) ? getContext().chat : [];
+      return chat.slice(-n).map((m) => `${m.is_user ? playerLabel() : charLabel(m.name)}: ${String(m.mes ?? "").slice(0, 800)}`);
+    }
+    async function collectContext(scenarioText, { skipCharacters = false, improvedGrounds = false } = {}) {
+      const s = extension_settings[extensionName];
+      const partyCap = Math.max(1, Math.trunc(Number(s.max_party_size) || 6));
+      const d = stateManager.getData();
+      const existingParts = [
+        `<party>${(d.characters || []).map((c) => escAttr(c.name)).join(", ")}</party>`,
+        `<roster>${(d.roster || []).map((r) => escAttr(r.name)).join(", ")}</roster>`,
+        `<shared>${(d.sharedResources || []).map((r) => escAttr(r.name)).join(", ")}</shared>`
+      ];
+      const recent = recentChatLines(s.wizard_chat_messages);
+      const blocks = [
+        // Improved Grounds: stakes/objectives/progression emphasis.
+        ...improvedGrounds ? ["IMPROVED GROUNDS: push the scenario toward concrete stakes, tangible pressure and grounded, earned progression."] : [],
+        // Skip characters: no character guidance — but the scenario sections
+        // must get the FULL depth, not a minimal setup.
+        ...skipCharacters ? [
+          "CHARACTERS: SKIPPED — do NOT propose <party> or <ally> entries, even for named characters.",
+          "THIS IS NOT A MINIMAL SETUP: all the depth that would have gone into character sheets now goes into the scenario itself — richer sharedResources with calibrated quantities and ranges, more custom features, warnings, and progression when growth is implied."
+        ] : [
+          `PARTY CAP: ${partyCap} full character sheets maximum.`,
+          entryFieldShapes(),
+          ...templatePromptBlock(d, escAttr),
+          ...bondsContextLines(skipCharacters),
+          `SCALING RESOURCES: every combat/effort-capable character ALWAYS carries the core resources Health and Stamina, plus Mana when magic or powers fit their role; a core resource's max may be a formula mixing Level AND attribute names (e.g. "100+(Level*10)", "80+(Endurance*25)") so it grows with the character — reserve formulas for 1-2 of those core stats when growth is implied; situational resources (Ammo, Stress) stay plain numbers.`
+        ],
+        ...chronoContextLines(),
+        "",
+        "EXISTING SETUP (names only — avoid duplicates unless asked):",
+        "<existing>",
+        ...existingParts,
+        "</existing>",
+        "",
+        "RECENT CHAT (context):",
+        ...recent,
+        "",
+        `SCENARIO DESCRIPTION:`,
+        String(scenarioText || "(none provided — infer from the recent chat)")
+      ];
+      const brief = scenarioBriefBlock();
+      if (brief) blocks.push("", brief);
+      logDebug(`setupWizard: deep_context setting = ${s.deep_context}`);
+      if (s.deep_context) {
+        const deep = await buildDeepContext(String(scenarioText || ""), { showAll: true });
+        logDebug(`setupWizard: deep context block ${deep ? `built (${deep.length} chars)` : "EMPTY — skipped"}`);
+        if (deep) blocks.push("", "<deep_context>", deep, "</deep_context>");
+      }
+      blocks.push("Reminder: whatever else you write, deliver the proposal inside <setup>...</setup> — that block is what the system reads.");
+      return blocks.join("\n");
+    }
+    function sanitizeEntry(type, raw) {
+      if (!raw || typeof raw !== "object") return null;
+      const keys = fieldKeysFor(type);
+      const overrides = {};
+      for (const key3 of keys) {
+        if (raw[key3] === void 0 || raw[key3] === null) continue;
+        const field2 = GM_SCHEMA[type].fields.find((f) => f.key === key3);
+        if (field2?.type === "number") {
+          const n = Number(raw[key3]);
+          if (Number.isFinite(n)) overrides[key3] = n;
+        } else if (field2?.type === "checkbox") {
+          const v = raw[key3];
+          overrides[key3] = v === true || String(v).toLowerCase() === "true";
+        } else {
+          overrides[key3] = String(raw[key3]).slice(0, 400);
+        }
+      }
+      if (!overrides.name) return null;
+      return defaultEntry(type, overrides);
+    }
+    function sanitizeList(type, list, cap = MAX_LIST) {
+      return (Array.isArray(list) ? list : []).map((e) => sanitizeEntry(type, e)).filter(Boolean).slice(0, cap);
+    }
+    function sanitizeProposal(parsed) {
+      if (!parsed || typeof parsed !== "object") return null;
+      const s = extension_settings[extensionName];
+      const partyCap = Math.max(1, Math.trunc(Number(s.max_party_size) || 6));
+      const party = (Array.isArray(parsed.party) ? parsed.party : []).slice(0, partyCap).map((raw) => {
+        if (!raw?.name) return null;
+        const lvl = Math.trunc(Number(raw.level));
+        const char = { name: String(raw.name).slice(0, 60), level: Number.isFinite(lvl) && lvl >= 1 ? lvl : null };
+        if (raw.needs_build) {
+          char.needs_build = true;
+          char.buildNote = String(raw.buildNote || raw.note || "").slice(0, 400);
+        }
+        for (const container of CHARACTER_CONTAINERS) {
+          char[container] = containerEnabled(container) ? sanitizeList(CONTAINER_TYPES[container], raw[container]) : [];
+        }
+        if (wireTagEnabled("bond") && raw.bond && typeof raw.bond === "object") {
+          char.bond = { stage: String(raw.bond.stage || "").slice(0, 40), label: String(raw.bond.label || "").slice(0, 160), values: String(raw.bond.values || "").slice(0, 300) };
+        }
+        return char;
+      }).filter(Boolean);
+      const roster = sanitizeList("roster", parsed.roster, MAX_ROSTER);
+      const sharedResources = wireTagEnabled("shared") ? sanitizeList("shared", parsed.sharedResources) : [];
+      const custom = wireTagEnabled("custom") ? sanitizeList("custom", parsed.custom) : [];
+      const warnings = (wireTagEnabled("warning") && Array.isArray(parsed.warnings) ? parsed.warnings : []).map((w) => w?.name ? { name: String(w.name).slice(0, 40), text: String(w.text || "").slice(0, 120) } : null).filter(Boolean).slice(0, MAX_LIST);
+      let card = null;
+      if (parsed.card && typeof parsed.card === "object") {
+        card = Object.fromEntries(TEMPLATE_CONTAINERS.map((k) => [k, sanitizeList(CONTAINER_TYPES[k], parsed.card[k])]));
+        if (!TEMPLATE_CONTAINERS.some((k) => card[k].length)) card = null;
+      }
+      let progression2 = null;
+      if (wireTagEnabled("progression") && parsed.progression && typeof parsed.progression === "object") {
+        const raw = parsed.progression;
+        const num = (v, def, min) => {
+          const n = Number(v);
+          return Number.isFinite(n) ? Math.max(min, n) : def;
+        };
+        progression2 = {
+          enabled: raw.enabled !== false,
+          exp_base: num(raw.exp_base, 100, 1),
+          exp_growth: num(raw.exp_growth, 1.25, 1),
+          max_level: num(raw.max_level, 99, 1),
+          skill_points_per_level: num(raw.skill_points ?? raw.skill_points_per_level, 1, 0),
+          bonus_every: num(raw.bonus_every, 5, 0),
+          attr_points_per_level: num(raw.attr_points ?? raw.attr_points_per_level, 0, 0),
+          attr_cost_every: num(raw.attr_cost_every, 10, 0),
+          attr_starting_budget: num(raw.attr_starting_budget, 20, 0),
+          exp_guidelines: String(raw.exp_guidelines || "").slice(0, 600)
+        };
+      }
+      const bonds = (wireTagEnabled("bonds") && Array.isArray(parsed.bonds) ? parsed.bonds : []).map((b) => {
+        const name = String(b?.name || "").trim().slice(0, 40);
+        if (!name) return null;
+        const start2 = Math.trunc(Number(b.start));
+        const w = (v) => v === void 0 || v === "" || !Number.isFinite(Number(v)) ? void 0 : Math.min(1, Math.max(-1, Number(v)));
+        return {
+          name,
+          start: Number.isFinite(start2) ? Math.min(100, Math.max(0, start2)) : 20,
+          description: String(b.description || "").slice(0, 300),
+          weight: w(b.close ?? b.weight),
+          romance: w(b.romance),
+          hostility: w(b.hostility)
+        };
+      }).filter(Boolean).slice(0, 8);
+      let clock = null;
+      if (wireTagEnabled("clock") && parsed.clock && typeof parsed.clock === "object") {
+        const date = repairDate(parsed.clock.date);
+        const t = parseTimeHM(parsed.clock.time ?? "12:00");
+        if (date && t !== null) clock = { date, time: `${pad2(Math.floor(t / 60))}:${pad2(t % 60)}` };
+      }
+      const plans = (wireTagEnabled("plan") && Array.isArray(parsed.plans) ? parsed.plans : []).map((p) => {
+        const title = String(p?.title || "").trim().slice(0, 120);
+        if (!title) return null;
+        return {
+          title,
+          date: String(p.date || "").replace(/^MM\/DD\/YYYY$/i, "").trim().slice(0, 20),
+          time: String(p.time || "").replace(/^HH:MM$/i, "").trim().slice(0, 10),
+          note: String(p.note || "").trim().slice(0, 300)
+        };
+      }).filter(Boolean).slice(0, 6);
+      return {
+        scenarioName: String(parsed.scenario_name || "Scenario").slice(0, 80),
+        bonds,
+        clock,
+        plans,
+        party,
+        roster,
+        sharedResources,
+        custom,
+        warnings,
+        progression: progression2,
+        card,
+        brief: String(parsed.brief || "").slice(0, 2e3)
+      };
+    }
+    function parseSetupXml(text) {
+      if (!text) return null;
+      const start2 = text.indexOf("<setup");
+      if (start2 === -1) return null;
+      const openEnd = text.indexOf(">", start2);
+      if (openEnd === -1) return null;
+      const close = text.lastIndexOf("</setup>");
+      const inner = text.slice(openEnd + 1, close === -1 ? void 0 : close);
+      const head = parseAttrs(text.slice(start2 + 6, openEnd));
+      const parsed = {
+        scenario_name: head.name || "Scenario",
+        party: [],
+        roster: [],
+        sharedResources: [],
+        custom: [],
+        warnings: []
+      };
+      const CONTAINER_TAGS = Object.fromEntries(Object.entries(PROMPT_CONTAINER_TAGS).map(([container, tag]) => [tag, container]));
+      const charRe = /<char\b([^>]*?)\/>|<char\b([^>]*?)>([\s\S]*?)<\/char>/gi;
+      let m;
+      while ((m = charRe.exec(inner)) !== null) {
+        const attrs = parseAttrs(m[1] || m[2] || "");
+        if (!attrs.name) continue;
+        const char = { name: attrs.name, level: attrs.level };
+        for (const container of Object.values(CONTAINER_TAGS)) char[container] = [];
+        const body2 = m[3] || "";
+        for (const [tag, container] of Object.entries(CONTAINER_TAGS)) {
+          const entryRe = new RegExp(`<${tag}\\b([^>]*?)(?:\\/>|>[\\s\\S]*?<\\/${tag}>)`, "gi");
+          let e;
+          while ((e = entryRe.exec(body2)) !== null) char[container].push(parseAttrs(e[1]));
+        }
+        const bondMatch = /<bond\b([^>]*?)\/?>/i.exec(body2);
+        if (bondMatch) char.bond = parseAttrs(bondMatch[1]);
+        parsed.party.push(char);
+      }
+      let stripped = inner.replace(/<char\b[^>]*?\/>|<char\b[^>]*?>[\s\S]*?<\/char>/gi, " ");
+      const cardMatch = /<card\b[^>]*>([\s\S]*?)<\/card>/i.exec(stripped);
+      if (cardMatch) {
+        parsed.card = { resources: [], attributes: [], traits: [] };
+        for (const [tag, key3] of [["resource", "resources"], ["attribute", "attributes"], ["trait", "traits"]]) {
+          const re = new RegExp(`<${tag}\\b([^>]*?)(?:\\/>|>[\\s\\S]*?<\\/${tag}>)`, "gi");
+          while ((m = re.exec(cardMatch[1])) !== null) parsed.card[key3].push(parseAttrs(m[1]));
+        }
+        stripped = stripped.replace(cardMatch[0], " ");
+      }
+      const bondsMatch = /<bonds\b[^>]*>([\s\S]*?)<\/bonds>/i.exec(stripped);
+      if (bondsMatch) {
+        parsed.bonds = [];
+        const re = /<bar\b([^>]*?)(?:\/>|>[\s\S]*?<\/bar>)/gi;
+        while ((m = re.exec(bondsMatch[1])) !== null) parsed.bonds.push(parseAttrs(m[1]));
+        stripped = stripped.replace(bondsMatch[0], " ");
+      }
+      for (const [tag, key3] of [["ally", "roster"], ["shared", "sharedResources"], ["custom", "custom"], ["warning", "warnings"]]) {
+        const re = new RegExp(`<${tag}\\b([^>]*?)(?:\\/>|>[\\s\\S]*?<\\/${tag}>)`, "gi");
+        while ((m = re.exec(stripped)) !== null) parsed[key3].push(parseAttrs(m[1]));
+      }
+      const progMatch = /<progression\b([^>]*?)(?:\/>|>([\s\S]*?)<\/progression>)/i.exec(stripped);
+      if (progMatch) {
+        const pa = parseAttrs(progMatch[1] || "");
+        parsed.progression = {
+          enabled: pa.enabled !== void 0 ? String(pa.enabled).toLowerCase() === "true" : true,
+          exp_base: pa.exp_base,
+          exp_growth: pa.exp_growth,
+          max_level: pa.max_level,
+          skill_points: pa.skill_points ?? pa.skill_points_per_level,
+          bonus_every: pa.bonus_every,
+          attr_points: pa.attr_points ?? pa.attr_points_per_level,
+          attr_cost_every: pa.attr_cost_every,
+          attr_starting_budget: pa.attr_starting_budget,
+          exp_guidelines: (progMatch[2] ?? "").trim()
+        };
+      }
+      const briefMatch = /<brief>([\s\S]*?)<\/brief>/i.exec(stripped);
+      if (briefMatch) parsed.brief = briefMatch[1].trim();
+      const clockMatch = /<clock\b([^>]*?)\/?>/i.exec(stripped);
+      if (clockMatch) parsed.clock = parseAttrs(clockMatch[1]);
+      parsed.plans = [];
+      const planRe = /<plan\b([^>]*?)(?:\/>|>([\s\S]*?)<\/plan>)/gi;
+      while ((m = planRe.exec(stripped)) !== null) {
+        parsed.plans.push({ ...parseAttrs(m[1]), note: parseAttrs(m[1]).note ?? decodeEntities((m[2] ?? "").trim()) });
+      }
+      return parsed;
+    }
+    async function runSetupLLM(feature, systemPrompt3, userContent) {
+      const reply = await generateFor(feature, [
+        { role: "system", content: systemPrompt3 },
+        { role: "user", content: userContent }
+      ]);
+      const parsed = parseSetupXml(String(reply || ""));
+      if (!parsed) {
+        logDebug("setupWizard: no <setup> block in reply");
+        return null;
+      }
+      return sanitizeProposal(parsed);
+    }
+    function chronoWizard() {
+      return !!gmSettings().feature_chrono;
+    }
+    function chronoContextLines() {
+      if (!chronoWizard()) return [];
+      const cfg = chronoConfig(stateManager.getData());
+      const lines = [];
+      if (cfg.clock) lines.push(`CLOCK: SET (${cfg.clock.date} ${cfg.clock.time}) — do NOT propose <clock>.`);
+      const active = cfg.plans.filter((p) => p.status === "active");
+      if (cfg.plans_on && active.length) lines.push(`EXISTING PLANS (do not repeat): ${active.map((p) => p.title).join("; ")}`);
+      return lines;
+    }
+    function bondsWizard(skipCharacters) {
+      return !skipCharacters && !!gmSettings().feature_bonds;
+    }
+    function bondsContextLines(skipCharacters) {
+      if (!bondsWizard(skipCharacters)) return [];
+      const defs = bondDefs(stateManager.getData());
+      const player = playerLabel();
+      const lines = [`PLAYER CHARACTER (no <bond> for them): ${player}`];
+      if (defs.length) {
+        lines.push(`BOND BARS (fixed for this chat — do NOT propose <bonds>; use exactly these names in <bond values>): ${defs.map((x) => `${x.name} (start ${x.start})`).join(", ")}`);
+      }
+      return lines;
+    }
+    async function generateProposal(scenarioText, { skipCharacters = false, improvedGrounds = false } = {}) {
+      const s = extension_settings[extensionName];
+      if (!s.enabled) return null;
+      try {
+        const card = !skipCharacters && !hasTemplate(stateManager.getData());
+        const systemPrompt3 = systemPromptHeader(card) + (bondsWizard(skipCharacters) ? BONDS_RULE : "") + (chronoWizard() ? CHRONO_RULE : "") + (skipCharacters ? SKIP_CHARACTERS_RULE : "") + (improvedGrounds ? IMPROVED_GROUNDS_RULE : "");
+        const proposal = await runSetupLLM("wizard", systemPrompt3, await collectContext(scenarioText, { skipCharacters, improvedGrounds }));
+        if (!proposal) {
+          logDebug("setupWizard: malformed proposal");
+          return null;
+        }
+        if (skipCharacters) {
+          proposal.party = [];
+          proposal.roster = [];
+        }
+        logDebug(`setupWizard: proposal — party=${proposal.party.length} roster=${proposal.roster.length} shared=${proposal.sharedResources.length} custom=${proposal.custom.length} warnings=${proposal.warnings.length}`);
+        return proposal;
+      } catch (e) {
+        console.error("[Game Manager] setup wizard generation failed:", e);
+        return null;
+      }
+    }
+    function escAttr(v) {
+      return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    }
+    function sheetWireLines(c, oneLine3 = false) {
+      const lines = [];
+      for (const container of promptContainers()) {
+        const tag = PROMPT_CONTAINER_TAGS[container];
+        for (const e of c?.[container] || []) {
+          const attrs = wireAttrs(e).map(([k, v]) => `${k}="${escAttr(oneLine3 ? String(v ?? "").replace(/\s+/g, " ").trim() : v)}"`).join(" ");
+          lines.push(`<${tag} ${attrs}/>`);
+        }
+      }
+      return lines;
+    }
+    function characterToXml(c) {
+      const lvl = Math.trunc(Number(c?.level ?? c?.progression?.level));
+      return [
+        `<char name="${escAttr(c?.name)}"${Number.isFinite(lvl) && lvl >= 1 ? ` level="${lvl}"` : ""}>`,
+        ...sheetWireLines(c, true),
+        "</char>"
+      ].join("\n");
+    }
+    function proposalToPromptXml(p) {
+      const lines = [`<setup name="${escAttr(p.scenarioName)}">`];
+      if (p.card) {
+        lines.push("<card>");
+        for (const k of TEMPLATE_CONTAINERS) {
+          for (const e of p.card[k] || []) {
+            lines.push(`<${CONTAINER_TYPES[k]} ${wireAttrs(e).filter(([key3]) => key3 !== "value").map(([key3, v]) => `${key3}="${escAttr(v)}"`).join(" ")}/>`);
+          }
+        }
+        lines.push("</card>");
+      }
+      for (const c of p.party || []) {
+        const lvl = Math.trunc(Number(c.level));
+        lines.push(`<char name="${escAttr(c.name)}"${Number.isFinite(lvl) && lvl >= 1 ? ` level="${lvl}"` : ""}>`);
+        lines.push(...sheetWireLines(c));
+        if (c.bond) lines.push(`<bond stage="${escAttr(c.bond.stage || "")}" values="${escAttr(c.bond.values)}"/>`);
+        lines.push("</char>");
+      }
+      if (p.bonds?.length) {
+        const wAttr = (k, v) => v === void 0 ? "" : ` ${k}="${escAttr(v)}"`;
+        lines.push(`<bonds>${p.bonds.map((b) => `<bar name="${escAttr(b.name)}" start="${escAttr(b.start)}"${wAttr("close", b.weight)}${wAttr("romance", b.romance)}${wAttr("hostility", b.hostility)} description="${escAttr(b.description)}"/>`).join("")}</bonds>`);
+      }
+      for (const a of p.roster || []) lines.push(`<ally name="${escAttr(a.name)}" note="${escAttr(a.note)}"/>`);
+      for (const r of p.sharedResources || []) lines.push(`<shared name="${escAttr(r.name)}" qty="${escAttr(r.qty)}" description="${escAttr(r.description)}" always_inject="${r.always_inject ? "true" : "false"}"/>`);
+      for (const c of p.custom || []) lines.push(`<custom name="${escAttr(c.name)}" value="${escAttr(c.value)}" description="${escAttr(c.description)}"/>`);
+      for (const w of p.warnings || []) lines.push(`<warning name="${escAttr(w.name)}" text="${escAttr(w.text)}"/>`);
+      if (p.brief) lines.push(`<brief>${escAttr(p.brief)}</brief>`);
+      if (p.clock) lines.push(`<clock date="${escAttr(p.clock.date)}" time="${escAttr(p.clock.time)}"/>`);
+      for (const pl of p.plans || []) {
+        const opt = [pl.date ? ` date="${escAttr(pl.date)}"` : "", pl.time ? ` time="${escAttr(pl.time)}"` : ""].join("");
+        lines.push(`<plan title="${escAttr(pl.title)}"${opt}>${escAttr(pl.note)}</plan>`);
+      }
+      if (p.progression) {
+        const g = p.progression;
+        lines.push(`<progression enabled="${g.enabled !== false ? "true" : "false"}" exp_base="${escAttr(g.exp_base)}" exp_growth="${escAttr(g.exp_growth)}" max_level="${escAttr(g.max_level ?? 99)}" skill_points="${escAttr(g.skill_points_per_level)}" bonus_every="${escAttr(g.bonus_every)}" attr_points="${escAttr(g.attr_points_per_level)}" attr_cost_every="${escAttr(g.attr_cost_every)}" attr_starting_budget="${escAttr(g.attr_starting_budget)}">${escAttr(g.exp_guidelines || "")}</progression>`);
+      }
+      lines.push("</setup>");
+      return lines.join("\n");
+    }
+    async function collectRefineContext(proposal, feedback, scenarioText, { skipCharacters = false, improvedGrounds = false } = {}) {
+      const s = extension_settings[extensionName];
+      const partyCap = Math.max(1, Math.trunc(Number(s.max_party_size) || 6));
+      const blocks = [
+        // Improved Grounds: stakes/objectives/progression emphasis for the pass.
+        ...improvedGrounds ? ["IMPROVED GROUNDS: push the scenario toward concrete stakes, tangible pressure and grounded, earned progression."] : [],
+        ...skipCharacters ? [
+          "CHARACTERS: SKIPPED — keep the proposal free of <party> and <ally> entries.",
+          "THIS IS NOT A MINIMAL SETUP: deepen sharedResources, custom features, warnings and progression instead."
+        ] : [
+          `PARTY CAP: ${partyCap} full character sheets maximum.`,
+          entryFieldShapes(),
+          ...templatePromptBlock(stateManager.getData(), escAttr),
+          ...bondsContextLines(skipCharacters),
+          `SCALING RESOURCES: every combat/effort-capable character ALWAYS carries the core resources Health and Stamina, plus Mana when magic or powers fit their role — restore any missing core resource; a core resource's max may be a formula mixing Level AND attribute names (e.g. "100+(Level*10)", "80+(Endurance*25)") so it grows with the character — reserve formulas for 1-2 of those core stats when growth is implied; situational resources (Ammo, Stress) stay plain numbers.`
+        ],
+        ...chronoContextLines(),
+        "",
+        "RECENT CHAT (context):",
+        ...recentChatLines(s.wizard_chat_messages),
+        "",
+        "SCENARIO DESCRIPTION:",
+        String(scenarioText || "(none provided — infer from the recent chat)"),
+        "",
+        "CURRENT PROPOSAL (improve THIS — keep what works, deepen what is shallow):",
+        proposalToPromptXml(proposal),
+        "",
+        "REFINEMENT FEEDBACK:",
+        String(feedback || "(none — deepen the setup on your own judgment: richer sheets, deliberate values, no filler)")
+      ];
+      const brief = scenarioBriefBlock();
+      if (brief) blocks.push("", brief);
+      if (s.deep_context) {
+        const deep = await buildDeepContext(String(scenarioText || ""), { showAll: true });
+        if (deep) blocks.push("", "<deep_context>", deep, "</deep_context>");
+      }
+      return blocks.join("\n");
+    }
+    async function refineProposal(proposal, feedback, scenarioText, { skipCharacters = false, improvedGrounds = false } = {}) {
+      const s = extension_settings[extensionName];
+      if (!s.enabled || !proposal) return null;
+      try {
+        const card = !skipCharacters && !hasTemplate(stateManager.getData());
+        const systemPrompt3 = refinePromptHeader(card) + (bondsWizard(skipCharacters) ? BONDS_RULE : "") + (chronoWizard() ? CHRONO_RULE : "") + (skipCharacters ? SKIP_CHARACTERS_RULE : "") + (improvedGrounds ? IMPROVED_GROUNDS_RULE : "");
+        const refined = await runSetupLLM("wizardRefine", systemPrompt3, await collectRefineContext(proposal, feedback, scenarioText, { skipCharacters, improvedGrounds }));
+        if (!refined) {
+          logDebug("setupWizard: malformed refined proposal");
+          return null;
+        }
+        if (skipCharacters) {
+          refined.party = [];
+          refined.roster = [];
+        }
+        logDebug(`setupWizard: refined proposal — party=${refined.party.length} roster=${refined.roster.length} shared=${refined.sharedResources.length} custom=${refined.custom.length} warnings=${refined.warnings.length}`);
+        return refined;
+      } catch (e) {
+        console.error("[Game Manager] setup wizard refinement failed:", e);
+        return null;
+      }
+    }
+    function applyProposal(proposal, mode = "replace") {
+      if (!proposal || typeof proposal !== "object") return false;
+      const d = stateManager.getData();
+      if (mode === "replace") {
+        d.characters = [];
+        d.roster = [];
+        d.sharedResources = [];
+        d.custom = [];
+        d.warnings = [];
+        delete d.actions;
+        d.activeCharacterId = null;
+        if (proposal.bonds?.length) stateManager.setBondDefs([]);
+        const cc = chronoConfig(d);
+        cc.schedules = {};
+        cc.plans = [];
+        if (proposal.clock) cc.clock = null;
+      }
+      if (mode === "replace") {
+        delete d.progression;
+      }
+      if (proposal.progression) {
+        d.progression = { ...proposal.progression };
+      }
+      if (proposal.card && !hasTemplate(d)) {
+        syncTemplate(d, structuredClone(proposal.card));
+      }
+      if (proposal.bonds?.length && !bondDefs(d).length) {
+        stateManager.setBondDefs(proposal.bonds.map((b) => ({ ...b })));
+      }
+      const players = playerNames();
+      for (const raw of proposal.party || []) {
+        const templateEntries = {};
+        for (const container of CHARACTER_CONTAINERS) {
+          templateEntries[container] = raw[container] || [];
+        }
+        const char = stateManager.addCharacter(String(raw.name || "Unnamed"), templateEntries);
+        if (raw.level && progression.isEnabled()) {
+          char.progression = { ...progression.trackOf(char), level: Math.max(1, Math.trunc(Number(raw.level))) };
+        }
+        if (raw.needs_build) {
+          char.needs_build = true;
+          char.buildNote = String(raw.buildNote || raw.note || "");
+        }
+        if (raw.bond && bondDefs(d).length && !isPlayerSheet(char, players)) {
+          const bond = ensureBond(char, d);
+          bond.label = String(raw.bond.label || "").trim();
+          for (const [, name, num] of String(raw.bond.values || "").matchAll(/([^,;=:]+?)\s*[=:]\s*(\d+)/g)) {
+            const def = matchDef(bondDefs(d), name);
+            if (def) bond.values[def.id] = Math.min(100, Math.max(0, Number(num)));
+          }
+          bond.stage = initialStage(d, char, raw.bond.stage);
+        }
+      }
+      for (const entry of proposal.roster || []) {
+        stateManager.addRosterEntry({ name: entry.name, note: entry.note || "", needs_build: true });
+      }
+      for (const entry of proposal.sharedResources || []) {
+        stateManager.addSharedEntry({
+          name: entry.name,
+          qty: Number(entry.qty) || 0,
+          description: entry.description || "",
+          always_inject: !!entry.always_inject
+        });
+      }
+      for (const entry of proposal.custom || []) {
+        stateManager.addCustomEntry({ name: entry.name, value: entry.value || "", description: entry.description || "", always_inject: !!entry.always_inject });
+      }
+      for (const w of proposal.warnings || []) {
+        stateManager.setWarning({ name: w.name, text: w.text });
+      }
+      const briefText = String(proposal.brief || "").trim();
+      const applyBrief = proposal.applyBrief ?? !getScenarioBriefText();
+      if (briefText && applyBrief) {
+        setScenarioBrief({ text: briefText });
+      }
+      if (proposal.clock && !chronoConfig(d).clock) {
+        stateManager.setClock(proposal.clock.date, proposal.clock.time, { silent: true });
+      }
+      for (const pl of proposal.plans || []) stateManager.addPlan(pl, { silent: true });
+      stateManager.emitChange(mode === "replace" ? "wizard_replace" : "wizard_merge");
+      logDebug(`setupWizard: proposal applied (${mode})`);
+      return true;
+    }
+    var MAX_ROSTER, MAX_LIST, TAG_CONTAINERS, CARD_SHAPE_LINE, CARD_RULE, RESPONSE_SHAPE_LINES, systemPromptHeader, refinePromptHeader, SKIP_CHARACTERS_RULE, IMPROVED_GROUNDS_RULE, BONDS_RULE, CHRONO_RULE, PROMPT_CONTAINER_TAGS, wireAttrs;
+    var init_setupWizard = __esm({
+      "core/setupWizard.js"() {
+        init_context();
+        init_constants();
+        init_debug();
+        init_stateManager();
+        init_bonds();
+        init_progression();
+        init_schemas();
+        init_toolParser();
+        init_chrono();
+        init_connectionService();
+        init_loreContext();
+        init_scenarioBrief();
+        init_features();
+        init_cardTemplates();
+        MAX_ROSTER = 24;
+        MAX_LIST = 20;
+        TAG_CONTAINERS = Object.fromEntries(Object.entries(GM_SCHEMA).map(([type, def]) => [type, def.container]));
+        CARD_SHAPE_LINE = '<card><resource name="Health" min="0" max="100" description="..."/><attribute name="Strength" description="..."/><trait name="Mood" description="How they feel right now; shifts with events" always_inject="true"/></card> <!-- STANDARD CARD: the entries EVERY party character carries (no values here) -->';
+        CARD_RULE = `
+- STANDARD CARD: list ONCE in <card> the resources, attributes and details that EVERY party character shares (the scenario's stat block: Health, Stamina, Mood...), with names, ranges and descriptions (for a detail: what it tracks). Mark always_inject="true" on the entries the story must see every turn — usually the details (clothing, mood, appearance). Every <char> then carries all of them with its own values; role-specific extras (a gunner's Ammo) stay on that character only. Omit <card> when the characters share nothing.`;
+        RESPONSE_SHAPE_LINES = [
+          '<setup name="<short scenario title>">',
+          CARD_SHAPE_LINE,
+          "<party> <!-- FULLY tracked characters, at most the given party cap -->",
+          '<char name="..." level="N"> <!-- level: progression level when a <progression> block is proposed (see rules); omit it without progression -->',
+          '<resource name="Health" value="80" min="0" max="100" description="..."/> <!-- max: plain number, OR a formula with Level / attribute names (e.g. "100+(Level*10)") for stats meant to grow with level; the description of anything that changes on its own states the drift rate (e.g. "rises 1 per scene; a meal resets it") -->',
+          '<attribute name="Strength" value="5" description="..."/>',
+          '<trait name="Clothing" value="Grey wool coat, scuffed boots"/> <!-- free-text detail the story keeps changing: clothing, appearance, mood, current goal -->',
+          '<item name="Rope" qty="1" description="..."/>',
+          '<skill name="Fireball" cost="10 Mana" cooldown="2" description="..."/> <!-- cooldown in messages; 0 or omitted = always ready -->',
+          '<passive name="Tough" ptype="stat" description="..."/> <!-- ptype: special|stat -->',
+          '<status name="Dazed" modifiers="Aim -2" effect="..."/> <!-- TEMPORARY conditions only, removed when they end -->',
+          `<bond stage="Known" values="Trust=45, Affection=60"/> <!-- where THIS character stands with the player (never on the player's own character) -->`,
+          "</char>",
+          "</party>",
+          '<ally name="..." note="<one line: who they are, why they matter>"/>',
+          '<shared name="Dinheiro" qty="150" description="..." always_inject="false"/>',
+          '<custom name="Seeds" value="Pouch" description="..."/> <!-- gimmick, objective, clock or note -->',
+          '<progression enabled="true" exp_base="100" exp_growth="1.10" max_level="90" skill_points="1" bonus_every="5" attr_points="0" attr_cost_every="10" attr_starting_budget="20">EXP guidelines: dynamic grants + level tiers (see rules)</progression>',
+          '<warning name="Food" text="<under 15 words, imminent need>"/>',
+          `<bonds><bar name="Trust" start="20" close="0.5" romance="0.3" hostility="-0.4" description="..."/><bar name="Affection" start="15" close="0.7" romance="0.8" hostility="-0.3" description="..."/></bonds> <!-- the chat's relationship bars, 0-100; omit when the input lists BOND BARS -->`,
+          '<clock date="MM/DD/YYYY" time="HH:MM"/> <!-- the in-fiction date and 24h time where the story stands; omit when the input says CLOCK: SET -->',
+          '<plan title="<what, with whom, where>" date="MM/DD/YYYY" time="HH:MM">short note</plan> <!-- arrangements the scenario already made; time/date optional -->',
+          "<brief>2-6 plain sentences: premise, tone, how the world works, what the stakes are</brief>",
+          "</setup>"
+        ];
+        systemPromptHeader = (card) => [
+          "You are the setup engine of a tabletop-style roleplay tracker.",
+          "You receive a scenario description (and possibly the recent chat) and propose the tracked setup for it.",
+          "Respond with ONLY the <setup> XML block (no markdown fences, no prose), with this shape:",
+          responseShape(card),
+          "",
+          "Rules:",
+          "- PARTY vs ROSTER: only characters who actively adventure with the player get a full party sheet. Every other named ally (gacha rosters can be DOZENS) goes to roster as a one-liner. Respect the party cap.",
+          "- CHARACTER SHEETS: YOU decide which systems each character uses. Give a character containers ONLY when they matter for THEM (a brute: resources+attributes; a mage: skills+passives; a quartermaster: inventory). Empty arrays are correct when a system does not apply to that character.",
+          "- Stats, ranges and quantities must be deliberate — reflect each character's role and the scenario's pressure. No filler, no identical sheets.",
+          "- Every entry gets a short, IN-WORLD description — a fact about the thing itself, never meta commentary ('tracks', 'resource for', 'important for this character'). Example: 'Standard sidearm; reliable, low recoil.' Never leave descriptions empty.",
+          "- NO PURPLE PROSE: descriptions are plain and factual — one short sentence, concrete words, no flowery or literary language, no stacked adjectives, no metaphors or atmosphere. Write like a gear tag, not a novel: 'Old service revolver, six shots' — NOT 'a weathered relic of a bygone war that whispers of battles long past'.",
+          "- Resources are turn-to-turn meters updated during play (Health, Stamina, Ammo, Sanity, Stress) with sensible custom ranges (Health 0-100, Ammo 0-36 = one revolver loadout). Attributes are milestone stats (Strength, Fortitude, Dexterity, Charisma) without hard caps, changed rarely. Only include entries that matter for THIS scenario — no filler.",
+          "- CALIBRATE NUMBERS to the world: starting quantities and ranges must imply real scale and purchasing power (e.g. Dollars 150 when a meal costs 15; rations counted in days; Health 30 = badly wounded). Anchor non-obvious scales in the description (e.g. 'a meal costs about 15').",
+          "- DRIFT RATES: anything that changes ON ITS OWN as time passes (Hunger, Fatigue, rations, perishable items, clocks, alert levels, fuel) MUST state in its description HOW MUCH it decays/increases and on what cadence — per message, scene, day or rest — plus what reverses or resets it ('Hunger rises 1 per scene; a full meal resets it to 0', 'Rations fall by 1 per day of travel'). Values that only move through play (Health, Ammo, money) get no invented drift.",
+          "- sharedResources are party-wide and managed by the USER (money, food, expendables). Mark one always_inject: true ONLY if its value is relevant almost every turn (e.g. money).",
+          "- custom features are AI-managed PARTY-WIDE entries whose value/state evolves during play and which the AI rewrites with tool calls (planted seeds: sprouting, base alert level: rising, ongoing ritual: stage 2/3). They are NOT relationship or intimacy meters, NOT per-character stats or conditions (put those on that character's sheet — temporary conditions like Dazed are <status> entries with explicit modifiers), NOT user-managed supplies (those are sharedResources). Custom entries are NOT limited to gimmicks: use them for ANYTHING the scenario benefits from tracking — objectives, clocks and deadlines, faction standings, or NOTES (hidden lore, secrets, plans, leads the GM should remember). Notes are visible to the user in the party-wide Custom tab — write them as the scenario's memory, not player-facing spoilers in the name.",
+          "- warnings are minimalist imminent-need remarks about the PARTY AS A WHOLE (food, water, approaching danger), under 15 words. They never describe one character's personal state.",
+          "- OWNERSHIP TEST — apply to EVERY shared/custom/warning entry: if it is about ONE named character (their hunger, health, mood, condition, stats), it belongs on THAT character's sheet as a resource/attribute/status — NEVER in a party-wide section. Party-wide entries must be true for the whole group and must not name a single character. 'Hunger — Cerberos is starving' is WRONG: it is a Hunger resource on Cerberos's sheet (or, only if the ENTIRE party shares the need, a nameless party-wide warning).",
+          "- If the scenario implies survival pressure (food, water, enemies, territory), make it tangible through sharedResources + warnings for the group, and per-character resources/statuses for individual states. If it is purely casual, keep the setup minimal.",
+          "- PROGRESSION: include <progression> ONLY when the scenario implies growth over time (combat, leveling, long campaigns). Set max_level to the world's level cap (infer from context/lorebook; otherwise 99). Keep exp_growth LOW — compounding is brutal: 1.10 or less for caps of 30+, 1.05 or less for caps of 50+, never above 1.25 — and calibrate exp_base (EXP for the first level-up) so the PACE is right, not the growth. Set skill_points per level (bonus_every: +1 extra point every N levels, 0 = off). Attribute points are a second currency the PLAYER spends to raise attributes: attr_points per level (0 = off), attr_cost_every (raising costs +1 extra point per N current value, 0 = flat), attr_starting_budget (the TOTAL attribute points a fresh level-1 character should have). Omit the tag for purely casual scenarios.",
+          "- EXP GUIDELINES (the tag's text) must be DYNAMIC, never a static table — grants scale with level so late levels stay reachable. Template: a per-level grant formula ('standard victory over a level-L foe = L*10 EXP' — pick the factor so 3 standard victories roughly cover the next level-up at mid levels), difficulty multipliers (minion = half or less, elite = x2, boss = x3-4), EXP buffs (clever solutions, quests, great play = +25-50%), and 3-4 named TIER anchors matching the world's seniority ladder ('fresh recruit = 1, seasoned soldier = 20, veteran knight = 45, legendary hero = max_level'). Example: 'Standard victory = level*10 EXP; minion half, elite x2, boss x3; quests +50%. Tiers: recruit=1, soldier=20, knight=45, legendary hero=90.'",
+          "- LEVELS: when you propose a <progression> block, EVERY <char> carries a level attribute that matches their background — level 1 ONLY for genuine beginners (fresh recruits, newly awakened heroes); veterans, career soldiers, established mages and mid-campaign joiners sit higher, using the tier anchors from the EXP guidelines. max_level is the hard cap — no character sits above it. Scale each character's attribute totals and core resources to their level (roughly attr_starting_budget plus attr_points per level above 1) so an experienced fighter never reads like a raw recruit.",
+          "- BRIEF: the <brief> is the scenario explanation every other engine of this game reads before judging anything. Plain, factual, no purple prose: premise, tone (grim, cozy, comedic...), how the world works (magic, tech, economy, danger level), and what the player is up against. When a SCENARIO BRIEF is given in the input, keep its facts — the player wrote it.",
+          "- Omit tags that do not apply (an empty <setup> is valid). Never invent entries outside the given shapes."
+        ].join("\n") + (card ? CARD_RULE : "");
+        refinePromptHeader = (card) => [
+          "You are the setup engine of a tabletop-style roleplay tracker, running a REFINEMENT pass on an earlier proposal.",
+          "You receive the CURRENT proposal (XML), the scenario and refinement feedback, and return an IMPROVED proposal.",
+          "Respond with ONLY the <setup> XML block (no markdown fences, no prose), with this shape:",
+          responseShape(card),
+          "",
+          "Rules:",
+          "- DEPTH OVER BREADTH: replace generic/shallow entries with concrete, scenario-grounded ones. Every value must be deliberate.",
+          "- CHARACTER SHEETS: YOU decide which systems each character uses. Give a character containers ONLY when they matter for THEM (a brute: resources+attributes; a mage: skills+passives; a quartermaster: inventory). Empty arrays are correct when a system does not apply to that character.",
+          "- Stats, ranges and quantities must reflect each character's role and the scenario's pressure — no filler, no identical sheets.",
+          "- Resources are turn-to-turn meters updated during play (Health, Stamina, Ammo, Sanity, Stress) with sensible custom ranges. Attributes are milestone stats (Strength, Fortitude, Dexterity, Charisma) without hard caps, changed rarely.",
+          "- Every entry carries a short, IN-WORLD description — a fact about the thing itself, never meta commentary ('tracks', 'resource for', 'important because'). Fill any that are missing, vague or meta.",
+          "- NO PURPLE PROSE: rewrite any flowery or literary description as a plain, factual one-liner — concrete words only, no stacked adjectives, no metaphors or atmosphere.",
+          "- CALIBRATE NUMBERS to the world: quantities and ranges must imply real scale and purchasing power (e.g. Dollars 150 when a meal costs 15). Anchor non-obvious scales in the description.",
+          "- DRIFT RATES: every entry that naturally decays/increases over time (Hunger, rations, perishables, clocks, alert levels...) carries the rate IN ITS description — how much per message/scene/day/rest and what reverses or resets it. Fill in any that are missing, vague or silent about drift.",
+          "- Preserve everything the feedback does not ask to change — especially names and entries the user may have edited by hand.",
+          "- PARTY vs ROSTER: only active companions get full sheets; everyone else stays a roster one-liner. Respect the party cap.",
+          "- sharedResources stay party-wide and user-managed (money, food, expendables) — keep always_inject: true ONLY on the one whose value is relevant almost every turn (e.g. money); custom features stay AI-managed PARTY-WIDE entries — gimmicks, objectives, clocks, or hidden notes (secrets, plans, leads; visible in the Custom tab, never relationship/intimacy meters or per-character stats); warnings stay minimalist imminent-need remarks about the whole party, under 15 words.",
+          "- If the scenario implies survival pressure (food, water, enemies, territory), keep it tangible through sharedResources + warnings for the group and per-character resources/statuses for individual states. If it is purely casual, keep the setup minimal.",
+          "- Preserve the <progression> block exactly as given unless the feedback asks to change it.",
+          "- Keep the <brief> (plain scenario explanation: premise, tone, world rules, stakes); sharpen it only where it is vague or the feedback asks.",
+          "- LEVELS: keep each <char>'s level attribute from the current proposal unless the feedback asks to change it.",
+          "- OWNERSHIP TEST — apply to EVERY shared/custom/warning entry: if it is about ONE named character (their hunger, health, mood, condition, stats), MOVE it onto that character's sheet as a resource/attribute/status. Party-wide entries must be true for the whole group and must not name a single character.",
+          "- Omit tags that do not apply (an empty <setup> is valid). Never invent entries outside the given shapes."
+        ].join("\n") + (card ? CARD_RULE.replace("list ONCE", "keep (or, when missing, list ONCE)") : "");
+        SKIP_CHARACTERS_RULE = "\n- SKIP CHARACTERS MODE is active: propose NO <party> and NO <ally> entries, even if the scenario names characters. This is NOT a minimal setup — redirect ALL of the depth you would have spent on character sheets into the scenario itself: richer sharedResources (calibrated quantities and ranges), more custom features, warnings, and progression when growth is implied. Calibrate everything exactly as the other rules demand.";
+        IMPROVED_GROUNDS_RULE = [
+          "",
+          "- IMPROVED GROUNDS is active: ground the scenario HARD and give it teeth.",
+          "  - STAKES: make concrete what the party stands to lose (people, home, time, legitimacy). Anchor the pressure in sharedResources that actually deplete and warnings that name the approaching cost.",
+          "  - NOTES (optional, never obligatory): when the scenario naturally suggests them, custom features may carry notes that hint at goals, leads or opportunities — let players discover direction instead of handing it over.",
+          "  - GROUNDED PROGRESSION: when growth is implied, include a calibrated <progression> block whose exp guidelines match the world's pace — progress must be earned through play, not granted.",
+          "  - CONSEQUENCES: the setup must imply that ignoring the pressure changes the scenario (deadlines pass, rivals act). Reflect that in custom features with states that can worsen."
+        ].join("\n");
+        BONDS_RULE = [
+          "",
+          "- BONDS are active: they track where each NPC stands with the PLAYER'S character (never the reverse, never between NPCs).",
+          "  - <bonds>: 2-5 relationship bars that fit THIS scenario (a romance: Affection, Trust, Tension; a crime drama: Loyalty, Fear, Respect), each 0-100 with a start value for a stranger and a one-line, in-world description of what raises or lowers it. Each bar also weighs -1..1 into three scores: close (friendship ladder), romance (Crush) and hostility (Wary/Hostile); negative counts against. At least one bar needs a positive romance weight for romance to be possible. Skip <bonds> when the input lists the chat's BOND BARS — use those names exactly.",
+          "  - Every party <char> other than the player's own character gets one <bond>: a stage (Stranger, Neutral, Known, Friend, Best friend, Crush, Wary or Hostile) for the relationship as it stands, and values for EVERY bar that support that stage (strangers sit near the start values; old friends, rivals and lovers do not)."
+        ].join("\n");
+        CHRONO_RULE = [
+          "",
+          "- TIME is active: the game keeps a world clock and the plans characters make itself.",
+          "  - <clock>: the in-fiction date (MM/DD/YYYY, a real 4-digit year that fits the setting) and 24h time where the story stands now, inferred from the scenario and chat (default 12:00). Skip it when the input says CLOCK: SET.",
+          "  - <plan>: 0-3 casual arrangements the scenario or chat ALREADY makes for the coming days (an appointment, a meeting, a dinner, an event someone expects), dated from the clock. None is the norm; never goals, quests or invented errands. Skip titles the input lists as EXISTING PLANS.",
+          "  - Clocks and appointments go in these tags — NEVER as <custom> entries."
+        ].join("\n");
+        PROMPT_CONTAINER_TAGS = Object.fromEntries(CHARACTER_CONTAINERS.map((c) => [c, CONTAINER_TYPES[c]]));
+        wireAttrs = (e) => Object.entries(e).filter(([k, v]) => k !== "id" && k !== "tid" && !((k === "always_inject" || k === "inject_description") && !v) && !(k === "description" && !v));
+      }
+    });
+    async function runCharLLM(systemPrompt3, userContent, name, feature) {
+      const reply = await generateFor(feature, [
+        { role: "system", content: systemPrompt3 },
+        { role: "user", content: `${userContent}
+
+Reminder: whatever else you write, deliver the proposal inside <setup>...</setup> — that block is what the system reads.` }
+      ]);
+      const proposal = sanitizeProposal(parseSetupXml(String(reply || "")));
+      const char = proposal?.party?.[0] || null;
+      if (!char) {
+        logDebug("characterGenerator: no <char> in reply");
+        return null;
+      }
+      if (feature !== "randomEnemy") char.name = name;
+      return char;
+    }
+    function progressionBlocks(targetLevel = null, isEnemy = false) {
+      if (!progression.isEnabled()) {
+        logDebug("characterGenerator: progressionBlocks — progression DISABLED, no level anchor sent to the LLM");
+        return [];
+      }
+      const partyLevel = progression.partyLevel();
+      const cap = Math.max(1, Math.trunc(Number(progression.getConfig().max_level) || 99));
+      const tiers = String(progression.getConfig().exp_guidelines || "").trim();
+      const explicit = targetLevel === null || targetLevel === void 0 || targetLevel === "" ? 0 : Math.max(1, Math.trunc(Number(targetLevel) || 0));
+      const budget = (lvl) => progression.attrBudgetForLevel(lvl);
+      const cfgP = progression.getConfig();
+      const per = Math.max(0, Math.trunc(Number(cfgP.attr_points_per_level) || 0));
+      const start2 = Math.max(0, Math.trunc(Number(cfgP.attr_starting_budget) || 0));
+      const budgetRule = per > 0 ? `TOTAL attribute points at level L = ${start2} + (L-1)*${per}` : `TOTAL attribute points at any level = ${start2}`;
+      const anchor = explicit ? isEnemy ? `THIS ENEMY is level ${explicit} (the party is around level ${partyLevel}) — calibrate its total attribute points to roughly ${budget(explicit)} and scale starting resources (Health and similar) to that threat level.` : `THIS CHARACTER joins the party at level ${explicit} (the party is around level ${partyLevel}) — calibrate their total attribute points to roughly ${budget(explicit)} and scale starting resources (Health and similar) to that level.` : `No level was given — judge this character's level from THEIR OWN background (details, recent chat, reference levels${isEnemy ? "; fair fight = the party's level, a boss above it, a minion below it" : "; it can be anything from 1 to the cap — do NOT copy the party's level"}) and report it in <char level="...">. Level 1 only for genuine beginners. ${budgetRule}. Scale starting resources (Health and similar) to that level.`;
+      logDebug(`characterGenerator: progressionBlocks — partyLevel=${partyLevel}, explicitTarget=${explicit || "(none — auto infer)"}, cap=${cap}, budgetRule="${budgetRule}"`);
+      return [
+        "PROGRESSION ACTIVE: the party is around level " + partyLevel + ".",
+        anchor,
+        `LEVEL CAP: ${cap} — never report a level above it.`,
+        ...tiers ? [`TIER ANCHORS (world seniority ladder): ${tiers}`] : []
+      ];
+    }
+    function enemyBlocks() {
+      return [
+        "ENEMY SHEET: this character is a HOSTILE threat tracked in the Enemies tab, not a party member.",
+        "- Bias toward combat-relevant containers: Health-style resources, attributes, skills and passives. Inventory only when they carry loot; statuses only for conditions they ALREADY start with.",
+        "- Calibrate danger against the party: a fair fight at the party's level, a boss above it, a minion below it."
+      ];
+    }
+    function briefBlocks({ name, details, references, level = null, kind = "party", useCard = true }) {
+      const d = stateManager.getData();
+      const existingParts = [
+        `<party>${(d.characters || []).map((c) => escAttr2(c.name)).join(", ")}</party>`,
+        `<roster>${(d.roster || []).map((r) => escAttr2(r.name)).join(", ")}</roster>`,
+        ...kind === "enemy" ? [`<enemies>${(d.enemies || []).map((e) => escAttr2(e.name)).join(", ")}</enemies>`] : []
+      ];
+      const blocks = [
+        entryFieldShapes(),
+        // Party members follow the chat's standard card; enemies only when
+        // the chat's card covers them (the card dialog's enemy option).
+        ...(kind !== "enemy" || enemiesFollowCard(d)) && useCard ? templatePromptBlock(d, escAttr2) : [],
+        ...progressionBlocks(level, kind === "enemy"),
+        ...kind === "enemy" ? enemyBlocks() : [],
+        "",
+        "EXISTING SETUP (names only — the new character must not duplicate them):",
+        "<existing>",
+        ...existingParts,
+        "</existing>",
+        "",
+        "NEW CHARACTER BRIEF:",
+        name ? `name: ${name}` : "Choose an original name that fits the brief.",
+        `details: ${String(details || "").trim() || "(none — infer from the recent chat and references)"}`
+      ];
+      if (references.length) {
+        blocks.push(
+          "",
+          "REFERENCE CHARACTERS (mirror their stat structure, names and ranges; adapt values to THIS character):",
+          ...references.map(characterToXml)
+        );
+      }
+      return blocks;
+    }
+    async function deepContextBlocks(details) {
+      const s = extension_settings[extensionName];
+      const brief = scenarioBriefBlock();
+      const out = brief ? ["", brief] : [];
+      if (!s.deep_context) return out;
+      const deep = await buildDeepContext(String(details || ""), { showAll: true });
+      return deep ? [...out, "", "<deep_context>", deep, "</deep_context>"] : out;
+    }
+    function chatBlocks(count2 = null) {
+      const s = extension_settings[extensionName];
+      const lines = recentChatLines(count2 ?? s.wizard_chat_messages);
+      return lines.length ? ["", "RECENT CHAT (context):", ...lines] : [];
+    }
+    function enemyFallbackReferences(name) {
+      const needle = String(name || "").trim().toLowerCase();
+      return (stateManager.getData().enemies || []).filter((e) => e.name && String(e.name).trim().toLowerCase() !== needle && e.state?.mode !== "dead").slice(0, 3);
+    }
+    async function generateCharacterProposal({ name, details, references = [], level = null, kind = "party", chatMessages = null, feature = kind === "enemy" ? "enemy" : "character", useCard = true } = {}) {
+      const s = extension_settings[extensionName];
+      if (!s.enabled) return null;
+      try {
+        const refs = kind === "enemy" && !(references || []).length ? enemyFallbackReferences(name) : references;
+        const blocks = [
+          ...briefBlocks({ name, details, references: refs, level, kind, useCard }),
+          ...await deepContextBlocks(details),
+          ...chatBlocks(chatMessages)
+        ];
+        const header2 = feature === "randomEnemy" ? charPromptHeader().replace("named exactly as requested", "with a new, distinctive name of your choice") : charPromptHeader();
+        const char = await runCharLLM(header2, blocks.join("\n"), name, feature);
+        if (char) {
+          logDebug(`characterGenerator: proposal for "${name}" — ` + CHARACTER_CONTAINERS.map((k) => `${k}=${(char[k] || []).length}`).join(" "));
+        }
+        return char;
+      } catch (e) {
+        console.error("[Game Manager] character generation failed:", e);
+        return null;
+      }
+    }
+    async function refineCharacterProposal(char, feedback, { name, details, references = [], level = null, kind = "party", useCard = true } = {}) {
+      const s = extension_settings[extensionName];
+      if (!s.enabled || !char) return null;
+      try {
+        const refs = kind === "enemy" && !(references || []).length ? enemyFallbackReferences(name) : references;
+        const blocks = [
+          ...briefBlocks({ name, details, references: refs, level, kind, useCard }),
+          ...await deepContextBlocks(details),
+          ...chatBlocks(),
+          "",
+          "CURRENT PROPOSAL (improve THIS — keep what works, deepen what is shallow):",
+          characterToXml(char),
+          "",
+          "REFINEMENT FEEDBACK:",
+          String(feedback || "(none — deepen the sheet on your own judgment: richer entries, deliberate values, no filler)")
+        ];
+        const refined = await runCharLLM(charRefinePromptHeader(), blocks.join("\n"), name, kind === "enemy" ? "enemyRefine" : "characterRefine");
+        if (refined) logDebug(`characterGenerator: refined proposal for "${name}"`);
+        return refined;
+      } catch (e) {
+        console.error("[Game Manager] character refinement failed:", e);
+        return null;
+      }
+    }
+    var CHAR_RESPONSE_SHAPE_LINES, charPromptHeader, charRefinePromptHeader;
+    var init_characterGenerator = __esm({
+      "core/characterGenerator.js"() {
+        init_context();
+        init_constants();
+        init_debug();
+        init_stateManager();
+        init_progression();
+        init_schemas();
+        init_skillGuidelines();
+        init_toolParser();
+        init_setupWizard();
+        init_connectionService();
+        init_loreContext();
+        init_scenarioBrief();
+        init_cardTemplates();
+        CHAR_RESPONSE_SHAPE_LINES = [
+          '<setup name="<short source/title>">',
+          "<party>",
+          '<char name="..." level="N"> <!-- exactly ONE char; level = progression level (see rules); give only the containers that matter for them -->',
+          '<resource name="Health" value="80" min="0" max="100" description="..."/> <!-- max: plain number, OR a formula with Level / attribute names (e.g. "100+(Level*10)") for stats meant to grow with level; the description of anything that changes on its own states the drift rate (e.g. "rises 1 per scene; a meal resets it") -->',
+          '<attribute name="Strength" value="5" description="..."/>',
+          '<trait name="Clothing" value="Grey wool coat, scuffed boots"/> <!-- free-text detail the story keeps changing: clothing, appearance, mood, current goal -->',
+          '<item name="Rope" qty="1" description="..."/>',
+          '<skill name="Fireball" cost="10 Mana" cooldown="2" description="..."/> <!-- cooldown in messages; 0 or omitted = always ready -->',
+          '<passive name="Tough" ptype="stat" description="..."/> <!-- ptype: special|stat -->',
+          '<status name="Dazed" modifiers="Aim -2" effect="..."/> <!-- TEMPORARY conditions only, removed when they end -->',
+          "</char>",
+          "</party>",
+          "</setup>"
+        ];
+        charPromptHeader = () => [
+          "You are the character engine of a tabletop-style roleplay tracker.",
+          "You receive a character name, optional details, the recent chat and optional REFERENCE characters, and propose a full tracked sheet for that ONE character.",
+          "Respond with ONLY the <setup> XML block (no markdown fences, no prose), with this shape:",
+          shapeLines(CHAR_RESPONSE_SHAPE_LINES),
+          "",
+          "Rules:",
+          "- Exactly ONE <char> inside <party>, named exactly as requested.",
+          "- REFERENCE CHARACTERS, when given, are the template: mirror their stat structure, resource names, ranges and granularity so similar characters stay comparable (an SSM with Ammo 0-36 stays Ammo 0-36), while adapting values, skills and descriptions to THIS character's role and details.",
+          "- Without references, YOU decide which systems the character uses: give containers ONLY when they matter for THEM (a brute: resources+attributes; a mage: skills+passives; a quartermaster: inventory). Empty containers are correct when a system does not apply.",
+          "- Stats, ranges and quantities must be deliberate — reflect the character's role and the scenario's pressure. No filler.",
+          "- Every entry gets a short, IN-WORLD description — a fact about the thing itself, never meta commentary ('tracks', 'resource for', 'important for this character'). Never leave descriptions empty.",
+          "- NO PURPLE PROSE: descriptions are plain and factual — one short sentence, concrete words, no flowery or literary language, no stacked adjectives, no metaphors or atmosphere. Write like a gear tag, not a novel: 'Veteran sergeant, bark commands' — NOT 'a scarred warrior whose weathered gaze carries the weight of a thousand fallen campaigns'.",
+          "- Resources are turn-to-turn meters updated during play (Health, Stamina, Ammo, Sanity, Stress) with sensible custom ranges (Health 0-100, Ammo 0-36 = one revolver loadout). Attributes are milestone stats (Strength, Fortitude, Dexterity, Charisma) without hard caps, changed rarely.",
+          "- CALIBRATE NUMBERS to the world: starting quantities and ranges must imply real scale. Anchor non-obvious scales in the description (e.g. 'a meal costs about 15').",
+          "- DRIFT RATES: anything that changes ON ITS OWN as time passes (Hunger, Fatigue, rations, perishable items, clocks, fuel) MUST state in its description HOW MUCH it decays/increases and on what cadence — per message, scene, day or rest — plus what reverses or resets it ('Hunger rises 1 per scene; a full meal resets it to 0'). Values that only move through play (Health, Ammo, money) get no invented drift.",
+          "- LEVEL: when the prompt states a level, use it; when progression is active WITHOUT a stated level, INFER it from the context (recent chat, details, reference levels) and report it in level (whole number, at least 1). Level 1 is ONLY for genuine beginners (fresh recruits, newly awakened heroes) — never default to it: a veteran, career soldier, established mage or mid-campaign joiner sits clearly higher. Stay at or below the LEVEL CAP given in the progression rules below. Without progression, omit the attribute.",
+          '- SCALING RESOURCES: every character who fights, exerts or casts ALWAYS carries the core resources Health and Stamina, plus Mana when magic or powers fit their role — these anchors stay even when the rest of the sheet is minimal. When progression is active, at most 1-2 of these core resources may use a max formula mixing Level AND attribute names (e.g. "100+(Level*10)", "80+(Endurance*25)") instead of a plain number — everything else stays a plain number. Without progression, never use formulas.',
+          "- Omit tags that do not apply. Never invent entries outside the given shapes.",
+          "",
+          skillGuidelines()
+        ].join("\n");
+        charRefinePromptHeader = () => [
+          "You are the character engine of a tabletop-style roleplay tracker, running a REFINEMENT pass on an earlier character proposal.",
+          "You receive the CURRENT proposal (XML), the character brief, optional references and refinement feedback, and return an IMPROVED proposal.",
+          "Respond with ONLY the <setup> XML block (no markdown fences, no prose), with this shape:",
+          shapeLines(CHAR_RESPONSE_SHAPE_LINES),
+          "",
+          "Rules:",
+          "- DEPTH OVER BREADTH: replace generic/shallow entries with concrete, grounded ones. Every value must be deliberate.",
+          "- Preserve everything the feedback does not ask to change — especially entries the user may have edited by hand.",
+          "- Keep the character's name exactly as proposed.",
+          "- REFERENCE CHARACTERS, when given, remain the template: keep mirroring their stat structure, resource names, ranges and granularity so similar characters stay comparable.",
+          "- Without references, keep the container choice coherent: containers only where they matter for THIS character (a brute: resources+attributes; a mage: skills+passives; a quartermaster: inventory). Empty containers are correct when a system does not apply.",
+          "- Resources are turn-to-turn meters updated during play (Health, Stamina, Ammo, Sanity, Stress) with sensible custom ranges. Attributes are milestone stats (Strength, Fortitude, Dexterity, Charisma) without hard caps, changed rarely.",
+          "- CALIBRATE NUMBERS to the world: quantities and ranges must imply real scale. Anchor non-obvious scales in the description (e.g. 'a meal costs about 15').",
+          '- SCALING RESOURCES: every character who fights, exerts or casts ALWAYS carries the core resources Health and Stamina, plus Mana when magic or powers fit their role — add any of these that are missing. When progression is active, at most 1-2 core resources may keep a max formula mixing Level AND attribute names (e.g. "100+(Level*10)", "80+(Endurance*25)") — everything else stays a plain number. Without progression, never use formulas.',
+          "- Every entry carries a short, IN-WORLD description — a fact about the thing itself, never meta commentary. Fill any that are missing, vague or meta.",
+          "- NO PURPLE PROSE: rewrite any flowery or literary description as a plain, factual one-liner — concrete words only, no stacked adjectives, no metaphors or atmosphere.",
+          "- DRIFT RATES: every resource/item that naturally decays/increases over time (Hunger, rations, perishables, clocks...) carries the rate IN ITS description — how much per message/scene/day/rest and what reverses or resets it. Fill in any that are missing or silent about drift.",
+          "- LEVEL: keep the character's level from the current proposal unless the feedback asks to change it.",
+          "- Omit tags that do not apply. Never invent entries outside the given shapes.",
+          "",
+          skillGuidelines()
+        ].join("\n");
+      }
+    });
+    function captureModalScroll(overlayId) {
+      const el = document.querySelector(`#${overlayId} .gm_wizard_body`);
+      if (el) saved.set(overlayId, el.scrollTop);
+      else saved.delete(overlayId);
+    }
+    function restoreModalScroll(overlayId) {
+      const top = saved.get(overlayId);
+      saved.delete(overlayId);
+      if (!top) return;
+      const el = document.querySelector(`#${overlayId} .gm_wizard_body`);
+      if (el) el.scrollTop = top;
+    }
+    var saved;
+    var init_scrollKeeper = __esm({
+      "util/scrollKeeper.js"() {
+        saved = /* @__PURE__ */ new Map();
+      }
+    });
+    function fadeOutRemove($el, ms = 160) {
+      if (!$el || !$el.length || $el.hasClass("gm_fade_out")) return;
+      $el.addClass("gm_fade_out");
+      setTimeout(() => $el.remove(), ms);
+    }
+    var init_fx = __esm({
+      "util/fx.js"() {
+      }
+    });
+    function confirmAction({ title = "Are you sure?", message = "", confirmLabel = " Continue", cancelLabel = " Go back", danger = true } = {}) {
+      return new Promise((resolve) => {
+        const overlay = $("<div>").addClass("gm_modal_overlay gm_confirm_overlay");
+        const dialog = $("<div>").addClass("gm_modal gm_confirm_modal");
+        const done = (ok2) => {
+          $(document).off("keydown.gm_confirm");
+          fadeOutRemove(overlay);
+          resolve(ok2);
+        };
+        const head = $("<div>").addClass("gm_confirm_head").append(
+          $("<div>").addClass("gm_confirm_badge").toggleClass("gm_confirm_danger_bg", !!danger).append($("<i>").addClass("fa-solid fa-triangle-exclamation")),
+          $("<b>").addClass("gm_confirm_title").text(title)
+        );
+        const cancel = $("<div>").addClass("menu_button gm_confirm_back").append(
+          $("<i>").addClass("fa-solid fa-arrow-left"),
+          $("<span>").text(cancelLabel)
+        );
+        cancel.on("click", () => done(false));
+        const ok = $("<div>").addClass("menu_button").toggleClass("gm_confirm_danger", !!danger).append($("<i>").addClass("fa-solid fa-check"), $("<span>").text(confirmLabel));
+        ok.on("click", () => done(true));
+        dialog.append(
+          head,
+          message ? $("<div>").addClass("gm_modal_hint gm_confirm_msg").text(message) : null,
+          $("<div>").addClass("gm_modal_actions").append(cancel, ok)
+        );
+        overlay.append(dialog).appendTo("#gm_host");
+        overlay.on("mousedown", (e) => {
+          if (e.target === overlay[0]) done(false);
+        });
+        $(document).on("keydown.gm_confirm", (e) => {
+          if (e.key === "Escape") done(false);
+        });
+      });
+    }
+    var init_confirmModal = __esm({
+      "ui/confirmModal.js"() {
+        init_fx();
+      }
+    });
+    var settingsUI;
+    var init_settingsUI = __esm({
+      "ui/settingsUI.js"() {
+        init_context();
+        init_context();
+        init_constants();
+        init_debug();
+        init_schemas();
+        init_stateManager();
+        init_fx();
+        init_confirmModal();
+        settingsUI = {
+          init() {
+            this.populatePresets();
+            $("#gm_preset_select").on("change", () => {
+              extension_settings[extensionName].active_preset = $("#gm_preset_select").val();
+              saveSettingsDebounced();
+            });
+            $("#gm_preset_save").on("click", () => this.savePreset());
+            $("#gm_preset_load").on("click", () => this.loadPreset());
+            $("#gm_preset_delete").on("click", () => this.deletePreset());
+            $("#gm_custom_instructions").on("click", () => this.openCustomInstructions());
+          },
+          // ---------- custom instructions popup ----------
+          // Two standing instruction fields injected verbatim into the specialists'
+          // prompt contexts: pre-pass (router) and post-pass (tracker). Use them for
+          // summaries, clock times, chronograms, house rules — anything the
+          // specialists should always know.
+          openCustomInstructions() {
+            const s = this._settings();
+            s.custom_instructions = s.custom_instructions || { pre: "", post: "" };
+            const overlay = $("<div>").addClass("gm_modal_overlay");
+            const dialog = $("<div>").addClass("gm_modal");
+            const preArea = $("<textarea>").addClass("gm_modal_textarea").val(s.custom_instructions.pre || "").attr("placeholder", "Standing instructions for the PRE-PASS router (judges every action)...");
+            const postArea = $("<textarea>").addClass("gm_modal_textarea").val(s.custom_instructions.post || "").attr("placeholder", "Standing instructions for the POST-PASS tracker (applies state changes)...");
+            s.deep_context_outlet_mode = s.deep_context_outlet_mode || "blacklist";
+            s.deep_context_outlet_list = s.deep_context_outlet_list || "";
+            const filterBy = $("<select>").attr("aria-label", "Filter by").append(
+              $("<option>").val("outlet").text("Named outlets"),
+              $("<option>").val("book").text("World books")
+            ).val(s.deep_context_filter_by);
+            const outletMode = $("<select>").append(
+              $("<option>").val("blacklist").text("Blacklist (inject all except listed)"),
+              $("<option>").val("whitelist").text("Whitelist (inject only listed)"),
+              $("<option>").val("off").text("Off (no lorebooks / world books)")
+            ).val(s.deep_context_outlet_mode);
+            const outletList = $("<input>").attr("type", "text").attr("placeholder", "e.g. shops, quests, npcs — comma-separated names").val(s.deep_context_outlet_list);
+            s.deep_context_wizard_show_all = !!s.deep_context_wizard_show_all;
+            const wizardAll = $("<label>").addClass("gm_modal_toggle").append(
+              $("<input>").attr("type", "checkbox").prop("checked", !!s.deep_context_wizard_show_all),
+              $("<span>").text("Show all to Wizard (scenario / character / enemy generation skips the filter)")
+            );
+            const close = () => fadeOutRemove(overlay);
+            const save = () => {
+              s.custom_instructions.pre = String(preArea.val() || "");
+              s.custom_instructions.post = String(postArea.val() || "");
+              s.deep_context_filter_by = filterBy.val();
+              s.deep_context_outlet_mode = String(outletMode.val() || "blacklist");
+              s.deep_context_outlet_list = String(outletList.val() || "").trim();
+              s.deep_context_wizard_show_all = wizardAll.find("input").prop("checked");
+              saveSettingsDebounced();
+              gmNotify("Custom instructions saved.", "success");
+              close();
+            };
+            dialog.append(
+              $("<b>").text("Custom instructions"),
+              $("<div>").addClass("gm_modal_hint").text("Injected as a <custom> block into the respective LLM's prompt context on every call. Lumiverse macros are supported ({{char}}, {{user}}, {{time}}...)."),
+              $("<label>").text("Pre-pass (router)"),
+              preArea,
+              $("<label>").text("Post-pass (tracker)"),
+              postArea,
+              $("<label>").text("Deep context world books"),
+              filterBy,
+              outletMode,
+              outletList,
+              $("<div>").addClass("gm_modal_hint").text("Filter by outlet or book name. Outlet filtering keeps ordinary lore. Off skips all lore."),
+              wizardAll,
+              $("<div>").addClass("gm_modal_actions").append(
+                $("<div>").addClass("menu_button").text("Cancel").on("click", close),
+                $("<div>").addClass("menu_button gm_modal_save").text("Save").on("click", save)
+              )
+            );
+            overlay.append(dialog).appendTo("#gm_host");
+            overlay.on("mousedown", (e) => {
+              if (e.target === overlay[0]) close();
+            });
+          },
+          _settings() {
+            return extension_settings[extensionName];
+          },
+          getActivePreset() {
+            const s = this._settings();
+            return s.presets.find((p) => p.name === s.active_preset) || s.presets[0] || null;
+          },
+          populatePresets() {
+            const s = this._settings();
+            const sel = $("#gm_preset_select").empty();
+            for (const p of s.presets) sel.append($("<option>").val(p.name).text(p.name));
+            sel.val(this.getActivePreset()?.name ?? "");
+          },
+          // Fresh, id-stamped entries for every character container from a preset template.
+          getTemplateEntries(preset = this.getActivePreset()) {
+            const out = {};
+            for (const [container, type] of Object.entries(CONTAINER_TYPES)) {
+              if (GM_SCHEMA[type].partyLevel) continue;
+              out[container] = (preset?.characterTemplate?.[container] || []).map((e) => defaultEntry(type, e));
+            }
+            return out;
+          },
+          savePreset() {
+            this.savePresetFor(stateManager.getActiveCharacter());
+          },
+          // Snapshot a character's sheet + the current shared resources into a
+          // preset (named via prompt). With `newName` the prompt starts empty of
+          // any existing name, and reusing one asks before overwriting — so
+          // "Save As..." on a sheet never silently replaces the active preset.
+          async savePresetFor(char, { newName = false } = {}) {
+            const s = this._settings();
+            const name = window.prompt("Save preset as:", newName ? "New Preset" : s.active_preset || "New Preset");
+            if (!name) return;
+            if (newName && s.presets.some((p) => p.name === name)) {
+              const ok = await confirmAction({
+                title: `Overwrite preset "${name}"?`,
+                message: "A preset with this name already exists. Continue replaces it with this sheet.",
+                confirmLabel: " Overwrite"
+              });
+              if (!ok) return;
+            }
+            const template = { resources: [], attributes: [], inventory: [], skills: [], passives: [] };
+            if (char) {
+              for (const container of Object.keys(template)) {
+                template[container] = (char[container] || []).map(({ id, ...rest }) => structuredClone(rest));
+              }
+            }
+            const shared = stateManager.getData().sharedResources.map(({ id, ...rest }) => structuredClone(rest));
+            const preset = { name, characterTemplate: template, sharedResources: shared };
+            const existing = s.presets.findIndex((p) => p.name === name);
+            if (existing !== -1) s.presets[existing] = preset;
+            else s.presets.push(preset);
+            s.active_preset = name;
+            saveSettingsDebounced();
+            this.populatePresets();
+            gmNotify(`Preset "${name}" saved.`, "success");
+            logDebug("preset saved:", preset);
+          },
+          async loadPreset() {
+            const preset = this.getActivePreset();
+            if (!preset) return;
+            const ok = await confirmAction({
+              title: `Load preset "${preset.name}"?`,
+              message: "Shared resources are replaced and new characters will use this template. Existing characters keep their sheets until you load the preset onto them."
+            });
+            if (!ok) return;
+            const d = stateManager.getData();
+            d.sharedResources = (preset.sharedResources || []).map((e) => defaultEntry("shared", e));
+            stateManager.emitChange("preset_loaded");
+            gmNotify(
+              `Preset "${preset.name}" loaded — shared resources replaced and new characters will use this template. Unlock edit mode and open a character to apply the template via the Preset button.`,
+              "info",
+              8e3
+            );
+          },
+          deletePreset() {
+            const s = this._settings();
+            const preset = this.getActivePreset();
+            if (!preset) return;
+            if (preset.name === "Default Preset") {
+              gmNotify("The default preset cannot be deleted.", "warning");
+              return;
+            }
+            if (!window.confirm(`Delete preset "${preset.name}"?`)) return;
+            s.presets = s.presets.filter((p) => p !== preset);
+            s.active_preset = s.presets[0]?.name ?? "";
+            saveSettingsDebounced();
+            this.populatePresets();
+            gmNotify(`Preset "${preset.name}" deleted.`, "info");
+          },
+          async applyTemplateToCharacter(char) {
+            const preset = this.getActivePreset();
+            if (!preset || !char) return;
+            const ok = await confirmAction({
+              title: `Load "${preset.name}" onto ${char.name}?`,
+              message: "Resources, attributes, inventory, skills and passives on this sheet are replaced by the preset template. This cannot be undone."
+            });
+            if (!ok) return;
+            const entries = this.getTemplateEntries(preset);
+            for (const key3 of Object.keys(entries)) char[key3] = entries[key3];
+            stateManager.emitChange("template_applied");
+            gmNotify(`Applied "${preset.name}" template to ${char.name}.`, "success");
           }
         };
       }
@@ -10329,6 +11621,7 @@ function createGame(host, $, notify) {
     }) {
       const box2 = $("<div>").addClass("gm_wizard_sheet_entry");
       const row = $("<div>").addClass("gm_wizard_sheet_row");
+      const values = $("<div>").addClass("gm_edit_values");
       for (const field2 of GM_SCHEMA[type].fields) {
         if (field2.key === "description") continue;
         let input2;
@@ -10352,14 +11645,22 @@ function createGame(host, $, notify) {
           }
           onChange();
         });
-        row.append(field2.type === "checkbox" ? $("<label>").addClass("gm_sheet_check").attr("title", field2.label).append(input2, $("<span>").text(field2.short || field2.label)) : input2);
+        input2.attr("aria-label", field2.label);
+        if (field2.type === "checkbox") {
+          row.append($("<label>").addClass("gm_sheet_check").attr("title", field2.label).append(input2, $("<span>").text(field2.short || field2.label)));
+        } else if (field2.key === "name") row.append(input2);
+        else {
+          const caption = field2.label.split(" (")[0];
+          values.append($("<label>").addClass("gm_edit_cell").append($("<span>").text(caption), input2));
+        }
       }
-      const del = iconBtn("fa-solid fa-trash");
+      const del = iconBtn("fa-solid fa-trash").attr("aria-label", "Remove entry");
       del.on("click", onDelete);
       row.append(del);
+      if (values.children().length) row.append(values);
       box2.append(row);
       if (!GM_SCHEMA[type].fields.some((f) => f.key === "description")) return box2;
-      const desc = $("<input>").attr("type", "text").addClass("gm_input gm_wizard_sheet_desc").attr("placeholder", type === "trait" ? "Explanation — what this detail tracks (sent to the GM; injected only if ticked)" : "Description — what this tracks / why it matters").val(entry.description ?? "");
+      const desc = $("<textarea>").attr({ rows: 1, "aria-label": "Description" }).addClass("gm_input gm_wizard_sheet_desc").attr("placeholder", type === "trait" ? "Explanation" : "Description").val(entry.description ?? "");
       desc.on("input", () => {
         entry.description = String(desc.val() ?? "");
         onChange();
@@ -10408,235 +11709,6 @@ function createGame(host, $, notify) {
         init_schemas();
         init_features();
         init_characterView();
-      }
-    });
-    var skillGuidelines;
-    var init_skillGuidelines = __esm({
-      "core/skillGuidelines.js"() {
-        skillGuidelines = () => [
-          "SKILL WRITING GUIDELINES — apply to ground every skill, active effect, combat passive, item and consumable:",
-          "- LEVEL 1 BALANCE: base Health is 100 (range 0-100) at level 1 — a level-1 skill typically deals 5-15 damage or heals a similar amount, so fights last several turns. Level-1 attribute values normally average around 5 per attribute (a total budget of about 20 across all attributes), with a focused specialist pushing one attribute to 6-8 at the cost of the others. These are defaults, not laws: gritty or survival settings run lower, high-power settings higher; mirror reference characters and the existing party when they are given, and when the prompt supplies an explicit attribute budget or level table, follow THAT over these numbers.",
-          '- NO AMBIGUITY: never "some damage", "a bit", "moderate", "chance to" — every effect states exact numbers a player can resolve at the table without asking.',
-          '- Base value first: state the concrete baseline, e.g. "deals 10 damage", "heals 8", "grants +2 Aim".',
-          `- SCALING IS THE CORE OF EVERY SKILL: state what it SCALES with FIRST-class importance — name the attribute(s) and the step, e.g. "deals 10 damage, +3 per point of Strength" or "+1 per 2 Dexterity". A skill MAY scale with MULTIPLE attributes at once — state each one and its step separately ("deals 2d6 damage, +1 per point of Strength AND +1 per 2 Dexterity", "heals 5 + half the caster's Wisdom + 1 per 3 Intelligence"). Every non-flat component of a skill names its attribute: no scaling means the skill stays flat forever, which must be a deliberate choice, not an omission.`,
-          '- Quantify everything that matters: range, targets, area, duration ("30 feet", "2 targets", "lasts 3 turns").',
-          `- DICE, NOT GUESSES: when an effect's power should vary, use real dice notation instead of inventing a number — "2d6+3 damage" instead of "about 10 damage", "1d10" for 1-10. The engine rolls true random dice (1d20, 2d6+3, (2d10)*2 all work); scaling steps may be dice too ("+1d4 per point of Power"). Percentage chances become coin dice: 50% = 1d2, 25% = 1d4, 10% = 1d10 (result 1 = trigger).`,
-          '- Name resource costs explicitly, with the amount ("costs 10 Mana", "spends 1 Ammo per shot").',
-          "- Trade-offs read as numbers too: what it costs, what it risks, and what it deliberately does NOT do.",
-          '- ALWAYS STATE FAILURE CHANCE: the engine assumes by default that any effect CAN fail and resolves it with a roll, so an effect that can never fail must say so explicitly ("cannot fail", "always hits", "guaranteed"). Anything with a risk of failure states the exact chance or roll needed ("70% chance to hit", "fails on a roll below 8").',
-          "- Passives and items follow the same rules: a passive states its constant bonus and when it applies; an item or consumable states its effect, uses/charges, and whether its effect can fail. No passive or item is exempt from the failure-chance rule."
-        ].join("\n");
-      }
-    });
-    function captureModalScroll(overlayId) {
-      const el = document.querySelector(`#${overlayId} .gm_wizard_body`);
-      if (el) saved.set(overlayId, el.scrollTop);
-      else saved.delete(overlayId);
-    }
-    function restoreModalScroll(overlayId) {
-      const top = saved.get(overlayId);
-      saved.delete(overlayId);
-      if (!top) return;
-      const el = document.querySelector(`#${overlayId} .gm_wizard_body`);
-      if (el) el.scrollTop = top;
-    }
-    var saved;
-    var init_scrollKeeper = __esm({
-      "util/scrollKeeper.js"() {
-        saved = /* @__PURE__ */ new Map();
-      }
-    });
-    var settingsUI;
-    var init_settingsUI = __esm({
-      "ui/settingsUI.js"() {
-        init_context();
-        init_context();
-        init_constants();
-        init_debug();
-        init_schemas();
-        init_stateManager();
-        init_fx();
-        init_confirmModal();
-        settingsUI = {
-          init() {
-            this.populatePresets();
-            $("#gm_preset_select").on("change", () => {
-              extension_settings[extensionName].active_preset = $("#gm_preset_select").val();
-              saveSettingsDebounced();
-            });
-            $("#gm_preset_save").on("click", () => this.savePreset());
-            $("#gm_preset_load").on("click", () => this.loadPreset());
-            $("#gm_preset_delete").on("click", () => this.deletePreset());
-            $("#gm_custom_instructions").on("click", () => this.openCustomInstructions());
-          },
-          // ---------- custom instructions popup ----------
-          // Two standing instruction fields injected verbatim into the specialists'
-          // prompt contexts: pre-pass (router) and post-pass (tracker). Use them for
-          // summaries, clock times, chronograms, house rules — anything the
-          // specialists should always know.
-          openCustomInstructions() {
-            const s = this._settings();
-            s.custom_instructions = s.custom_instructions || { pre: "", post: "" };
-            const overlay = $("<div>").addClass("gm_modal_overlay");
-            const dialog = $("<div>").addClass("gm_modal");
-            const preArea = $("<textarea>").addClass("gm_modal_textarea").val(s.custom_instructions.pre || "").attr("placeholder", "Standing instructions for the PRE-PASS router (judges every action)...");
-            const postArea = $("<textarea>").addClass("gm_modal_textarea").val(s.custom_instructions.post || "").attr("placeholder", "Standing instructions for the POST-PASS tracker (applies state changes)...");
-            s.deep_context_outlet_mode = s.deep_context_outlet_mode || "blacklist";
-            s.deep_context_outlet_list = s.deep_context_outlet_list || "";
-            const filterBy = $("<select>").attr("aria-label", "Filter by").append(
-              $("<option>").val("outlet").text("Named outlets"),
-              $("<option>").val("book").text("World books")
-            ).val(s.deep_context_filter_by);
-            const outletMode = $("<select>").append(
-              $("<option>").val("blacklist").text("Blacklist (inject all except listed)"),
-              $("<option>").val("whitelist").text("Whitelist (inject only listed)"),
-              $("<option>").val("off").text("Off (no lorebooks / world books)")
-            ).val(s.deep_context_outlet_mode);
-            const outletList = $("<input>").attr("type", "text").attr("placeholder", "e.g. shops, quests, npcs — comma-separated names").val(s.deep_context_outlet_list);
-            s.deep_context_wizard_show_all = !!s.deep_context_wizard_show_all;
-            const wizardAll = $("<label>").addClass("gm_modal_toggle").append(
-              $("<input>").attr("type", "checkbox").prop("checked", !!s.deep_context_wizard_show_all),
-              $("<span>").text("Show all to Wizard (scenario / character / enemy generation skips the filter)")
-            );
-            const close = () => fadeOutRemove(overlay);
-            const save = () => {
-              s.custom_instructions.pre = String(preArea.val() || "");
-              s.custom_instructions.post = String(postArea.val() || "");
-              s.deep_context_filter_by = filterBy.val();
-              s.deep_context_outlet_mode = String(outletMode.val() || "blacklist");
-              s.deep_context_outlet_list = String(outletList.val() || "").trim();
-              s.deep_context_wizard_show_all = wizardAll.find("input").prop("checked");
-              saveSettingsDebounced();
-              gmNotify("Custom instructions saved.", "success");
-              close();
-            };
-            dialog.append(
-              $("<b>").text("Custom instructions"),
-              $("<div>").addClass("gm_modal_hint").text("Injected as a <custom> block into the respective LLM's prompt context on every call. Lumiverse macros are supported ({{char}}, {{user}}, {{time}}...)."),
-              $("<label>").text("Pre-pass (router)"),
-              preArea,
-              $("<label>").text("Post-pass (tracker)"),
-              postArea,
-              $("<label>").text("Deep context world books"),
-              filterBy,
-              outletMode,
-              outletList,
-              $("<div>").addClass("gm_modal_hint").text("Filter by outlet or book name. Outlet filtering keeps ordinary lore. Off skips all lore."),
-              wizardAll,
-              $("<div>").addClass("gm_modal_actions").append(
-                $("<div>").addClass("menu_button").text("Cancel").on("click", close),
-                $("<div>").addClass("menu_button gm_modal_save").text("Save").on("click", save)
-              )
-            );
-            overlay.append(dialog).appendTo("#gm_host");
-            overlay.on("mousedown", (e) => {
-              if (e.target === overlay[0]) close();
-            });
-          },
-          _settings() {
-            return extension_settings[extensionName];
-          },
-          getActivePreset() {
-            const s = this._settings();
-            return s.presets.find((p) => p.name === s.active_preset) || s.presets[0] || null;
-          },
-          populatePresets() {
-            const s = this._settings();
-            const sel = $("#gm_preset_select").empty();
-            for (const p of s.presets) sel.append($("<option>").val(p.name).text(p.name));
-            sel.val(this.getActivePreset()?.name ?? "");
-          },
-          // Fresh, id-stamped entries for every character container from a preset template.
-          getTemplateEntries(preset = this.getActivePreset()) {
-            const out = {};
-            for (const [container, type] of Object.entries(CONTAINER_TYPES)) {
-              if (GM_SCHEMA[type].partyLevel) continue;
-              out[container] = (preset?.characterTemplate?.[container] || []).map((e) => defaultEntry(type, e));
-            }
-            return out;
-          },
-          savePreset() {
-            this.savePresetFor(stateManager.getActiveCharacter());
-          },
-          // Snapshot a character's sheet + the current shared resources into a
-          // preset (named via prompt). With `newName` the prompt starts empty of
-          // any existing name, and reusing one asks before overwriting — so
-          // "Save As..." on a sheet never silently replaces the active preset.
-          async savePresetFor(char, { newName = false } = {}) {
-            const s = this._settings();
-            const name = window.prompt("Save preset as:", newName ? "New Preset" : s.active_preset || "New Preset");
-            if (!name) return;
-            if (newName && s.presets.some((p) => p.name === name)) {
-              const ok = await confirmAction({
-                title: `Overwrite preset "${name}"?`,
-                message: "A preset with this name already exists. Continue replaces it with this sheet.",
-                confirmLabel: " Overwrite"
-              });
-              if (!ok) return;
-            }
-            const template = { resources: [], attributes: [], inventory: [], skills: [], passives: [] };
-            if (char) {
-              for (const container of Object.keys(template)) {
-                template[container] = (char[container] || []).map(({ id, ...rest }) => structuredClone(rest));
-              }
-            }
-            const shared = stateManager.getData().sharedResources.map(({ id, ...rest }) => structuredClone(rest));
-            const preset = { name, characterTemplate: template, sharedResources: shared };
-            const existing = s.presets.findIndex((p) => p.name === name);
-            if (existing !== -1) s.presets[existing] = preset;
-            else s.presets.push(preset);
-            s.active_preset = name;
-            saveSettingsDebounced();
-            this.populatePresets();
-            gmNotify(`Preset "${name}" saved.`, "success");
-            logDebug("preset saved:", preset);
-          },
-          async loadPreset() {
-            const preset = this.getActivePreset();
-            if (!preset) return;
-            const ok = await confirmAction({
-              title: `Load preset "${preset.name}"?`,
-              message: "Shared resources are replaced and new characters will use this template. Existing characters keep their sheets until you load the preset onto them."
-            });
-            if (!ok) return;
-            const d = stateManager.getData();
-            d.sharedResources = (preset.sharedResources || []).map((e) => defaultEntry("shared", e));
-            stateManager.emitChange("preset_loaded");
-            gmNotify(
-              `Preset "${preset.name}" loaded — shared resources replaced and new characters will use this template. Unlock edit mode and open a character to apply the template via the Preset button.`,
-              "info",
-              8e3
-            );
-          },
-          deletePreset() {
-            const s = this._settings();
-            const preset = this.getActivePreset();
-            if (!preset) return;
-            if (preset.name === "Default Preset") {
-              gmNotify("The default preset cannot be deleted.", "warning");
-              return;
-            }
-            if (!window.confirm(`Delete preset "${preset.name}"?`)) return;
-            s.presets = s.presets.filter((p) => p !== preset);
-            s.active_preset = s.presets[0]?.name ?? "";
-            saveSettingsDebounced();
-            this.populatePresets();
-            gmNotify(`Preset "${preset.name}" deleted.`, "info");
-          },
-          async applyTemplateToCharacter(char) {
-            const preset = this.getActivePreset();
-            if (!preset || !char) return;
-            const ok = await confirmAction({
-              title: `Load "${preset.name}" onto ${char.name}?`,
-              message: "Resources, attributes, inventory, skills and passives on this sheet are replaced by the preset template. This cannot be undone."
-            });
-            if (!ok) return;
-            const entries = this.getTemplateEntries(preset);
-            for (const key3 of Object.keys(entries)) char[key3] = entries[key3];
-            stateManager.emitChange("template_applied");
-            gmNotify(`Applied "${preset.name}" template to ${char.name}.`, "success");
-          }
-        };
       }
     });
     var characterCreator_exports = {};
@@ -11049,7 +12121,7 @@ function createGame(host, $, notify) {
           // a proposal is being generated right now
           // Queues one brief. Returns true when it was accepted (genuinely new —
           // not already tracked, archived or queued); false otherwise.
-          queueBrief({ name, kind = "party", details = "", level = null } = {}) {
+          queueBrief({ name, kind = "party", details = "", level = null } = {}, reviewOnly = false) {
             if (!spawnReviewEnabled()) return false;
             name = String(name ?? "").trim();
             if (!name) return false;
@@ -11065,7 +12137,7 @@ function createGame(host, $, notify) {
             ];
             if (pool.some((c) => String(c.name).toLowerCase() === needle)) return false;
             if (this._generating.has(needle) || this._queue.some((b) => b.name.toLowerCase() === needle)) return false;
-            if (kind === "enemy" && settings3().dynamic_enemy_creation) {
+            if (!reviewOnly && kind === "enemy" && settings3().dynamic_enemy_creation) {
               const job = this._autoCreateEnemy({ name, details: String(details || "").trim(), level: Number(level) || null });
               this._generating.set(needle, job.finally(() => this._generating.delete(needle)));
               return true;
@@ -11161,6 +12233,7 @@ function createGame(host, $, notify) {
           // Anchored ABOVE the chat input area (like a notification) so it never
           // hides behind the main panel; body fallback keeps the old corner spot.
           _renderChip() {
+            if (getContext()?.effect) return getContext().effect("spawn", "briefs", [this._queue]);
             $("#gm_spawn_chip").remove();
             if (!this._queue.length || !spawnReviewEnabled()) return;
             const allEnemies = this._queue.every((b) => b.kind === "enemy");
@@ -11239,7 +12312,7 @@ function createGame(host, $, notify) {
     function decodeEntities(str) {
       return String(str ?? "").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
     }
-    function escAttr(v) {
+    function escAttr2(v) {
       return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
     }
     function parseAttrs(raw) {
@@ -11764,1584 +12837,1166 @@ function createGame(host, $, notify) {
         };
       }
     });
-    function checkModelReply(response) {
-      const text = typeof response === "string" ? response : response?.content;
-      const declined = response?.refusal || /^(content_filter|safety|refusal)$/i.test(response?.finish_reason);
-      const prefix = /^\s*(?:(?:I[’']m sorry|I apologize|Sorry)[,.! ]+(?:but )?)?I (?:can(?:not|[’']t)|won[’']t|am unable to) (?:assist|help|comply|fulfi[l]+|provide|generate|respond|continue|process|write|complete|create)\b/i;
-      if (declined || prefix.test(text)) {
-        const detail = String(response?.refusal || text || "").trim().slice(0, 1200);
-        throw new Error("Model refused the request." + (detail ? " " + detail : ""));
-      }
-      return text;
-    }
-    var init_reply = __esm({
-      "host/reply.js"() {
-      }
-    });
-    async function generateFor(feature, messages, { stream = false, onChunk, parts } = {}) {
-      const host2 = getContext();
-      try {
-        const response = await host2.call("generate", {
-          feature,
-          messages,
-          stream,
-          parts,
-          activeId: host2.turnConnection || host2.activeConnection()
-        }, onChunk);
-        return checkModelReply(response);
-      } catch (error) {
-        if (host2.alive()) {
-          gmNotify(error.message || "Game Manager generation failed.", "error");
-          if (error instanceof Error) error.reported = true;
-        }
-        throw error;
-      }
-    }
-    var init_connectionService = __esm({
-      "util/connectionService.js"() {
-        init_context();
-        init_reply();
-        init_debug();
-      }
-    });
-    async function getPersonaDescription() {
-      return getContext().persona?.description || "";
-    }
-    async function activateWorldInfo(byBook) {
-      try {
-        const entries = await getContext().call("lore");
-        const groups = /* @__PURE__ */ Object.create(null);
-        const plain = [];
-        for (const { book, outlet, content } of entries) {
-          const name = byBook ? book : outlet;
-          if (name) (groups[name] ||= []).push(content);
-          else plain.push(content);
-        }
-        return { wiText: plain.join("\n"), outletEntries: groups };
-      } catch (e) {
-        logDebug("World book activation unavailable", e.message);
-        return { wiText: "", outletEntries: {} };
-      }
-    }
-    async function buildDeepContext(_extraText = "", opts = {}) {
-      const st = getContext();
-      const parts = [];
-      const char = st.characters?.[st.characterId];
-      logDebug(`loreContext: character lookup — characterId=${st.characterId}, found=${!!char}, name=${char?.name || "(none)"}, description=${char?.description ? `${String(char.description).length} chars` : "empty"}`);
-      if (char) {
-        const cardLines = [
-          char.name ? `<name>${char.name}</name>` : "",
-          char.description ? `<description>${String(char.description).slice(0, MAX_CARD_FIELD)}</description>` : "",
-          char.scenario ? `<scenario>${String(char.scenario).slice(0, MAX_NOTE)}</scenario>` : ""
-        ].filter(Boolean);
-        if (cardLines.length) parts.push(`CHARACTER CARD:
-${cardLines.join("\n")}`);
-      }
-      if (st?.name1) {
-        const personaLines = [`USER PERSONA: ${st.name1}`];
-        const personaDesc = await getPersonaDescription();
-        if (personaDesc) personaLines.push(personaDesc.slice(0, MAX_NOTE));
-        parts.push(personaLines.join("\n"));
-      }
-      const note = st?.chatMetadata?.note_prompt;
-      if (note) parts.push(`AUTHOR'S NOTE: ${String(note).slice(0, MAX_NOTE)}`);
-      const s = extension_settings[extensionName] || {};
-      const outletMode = String(s.deep_context_outlet_mode || "blacklist");
-      const showAll = !!opts.showAll && !!s.deep_context_wizard_show_all;
-      let wi = "";
-      let outletsText = "";
-      if (outletMode !== "off" || showAll) {
-        const result = await activateWorldInfo(s.deep_context_filter_by === "book");
-        wi = result.wiText;
-        const list = String(s.deep_context_outlet_list || "").split(",").map((t) => t.trim().toLowerCase()).filter(Boolean);
-        const kept = [];
-        for (const [name, contents] of Object.entries(result.outletEntries)) {
-          const listed = list.includes(String(name).trim().toLowerCase());
-          if (!showAll && (outletMode === "whitelist" ? !listed : listed)) {
-            logDebug(`loreContext: outlet '${name}' dropped by ${outletMode} filter.`);
-            continue;
-          }
-          const text = Array.isArray(contents) ? contents.join("\n") : String(contents || "");
-          if (text.trim()) kept.push(`<outlet name="${name}">
-${text}
-</outlet>`);
-        }
-        outletsText = kept.join("\n\n").slice(0, MAX_WI_CHARS);
-      }
-      if (wi || outletsText) {
-        parts.push(["WORLD INFO (activated):", wi, outletsText].filter(Boolean).join("\n"));
-      }
-      logDebug(`loreContext: deep context parts — card=${parts.some((p) => p.startsWith("CHARACTER CARD"))}, persona=${parts.some((p) => p.startsWith("USER PERSONA"))}, note=${parts.some((p) => p.startsWith("AUTHOR'S NOTE"))}, worldInfo=${wi ? `${wi.length} chars` : "none"}, outlets=${outletsText ? "injected" : "none"} (mode=${outletMode}${showAll ? ", showAll" : ""}) (characterId=${st?.characterId}, name1=${st?.name1 || "(none)"})`);
-      return parts.join("\n\n");
-    }
-    var MAX_CARD_FIELD, MAX_NOTE, MAX_WI_CHARS;
-    var init_loreContext = __esm({
-      "util/loreContext.js"() {
-        init_context();
-        init_constants();
-        init_debug();
-        MAX_CARD_FIELD = 5e3;
-        MAX_NOTE = 6e3;
-        MAX_WI_CHARS = 4e4;
-      }
-    });
-    function getScenario() {
-      const d = stateManager.getData();
-      if (!d.scenario || typeof d.scenario !== "object") d.scenario = { text: "", inject: false };
-      return d.scenario;
-    }
-    function getScenarioBriefText() {
-      return String(getScenario().text || "").trim().slice(0, MAX_BRIEF);
-    }
-    function setScenarioBrief({ text, inject } = {}) {
-      const sc = getScenario();
-      if (text !== void 0) sc.text = String(text);
-      if (inject !== void 0) sc.inject = !!inject;
-      stateManager.emitChange("scenario_brief");
-    }
-    function rendered() {
-      const text = getScenarioBriefText();
-      if (!text) return "";
-      try {
-        const st = getContext();
-        return substituteParams(text, { name2Override: st.characters?.[st.characterId]?.name });
-      } catch {
-        return text;
-      }
-    }
-    function scenarioBriefBlock() {
-      const text = rendered();
-      if (!text) return "";
-      return `<scenario_brief note="The scenario as defined by the player: premise, tone and rules of this world. Every judgment must fit it.">
-${text}
-</scenario_brief>`;
-    }
-    function scenarioBriefInjection() {
-      if (!getScenario().inject) return "";
-      const text = rendered();
-      return text ? `<scenario>${esc(text)}</scenario>` : "";
-    }
-    var MAX_BRIEF, esc;
-    var init_scenarioBrief = __esm({
-      "core/scenarioBrief.js"() {
-        init_context();
-        init_context();
-        init_stateManager();
-        MAX_BRIEF = 6e3;
-        esc = (v) => String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-      }
-    });
-    function wireTagEnabled(tag) {
-      if (tag === "warning") return !!gmSettings().feature_warnings;
-      if (tag === "progression") return !!gmSettings().feature_progression;
-      if (tag === "bonds" || tag === "bond") return !!gmSettings().feature_bonds;
-      if (tag === "clock") return !!gmSettings().feature_chrono;
-      if (tag === "plan") return !!gmSettings().feature_chrono && chronoConfig(stateManager.getData()).plans_on;
-      const container = TAG_CONTAINERS[tag];
-      return container ? containerEnabled(container) : true;
-    }
-    function shapeLines(lines) {
-      return lines.filter((l) => {
-        const m = /^<(\w+)/.exec(l);
-        return !m || wireTagEnabled(m[1]);
-      }).join("\n");
-    }
-    function responseShape(card) {
-      return shapeLines(card ? RESPONSE_SHAPE_LINES : RESPONSE_SHAPE_LINES.filter((l) => l !== CARD_SHAPE_LINE));
-    }
-    function fieldKeysFor(type) {
-      return GM_SCHEMA[type].fields.map((f) => f.key);
-    }
-    function promptContainers() {
-      return CHARACTER_CONTAINERS.filter((c) => containerEnabled(c));
-    }
-    function entryFieldShapes() {
-      const shapes = promptContainers().map((c) => {
-        const type = CONTAINER_TYPES[c];
-        const extra = type === "passive" ? " (ptype: special|stat)" : "";
-        return `${type} {${fieldKeysFor(type)}}${extra}`;
-      });
-      const off = CHARACTER_CONTAINERS.filter((c) => !containerEnabled(c)).map((c) => CONTAINER_TYPES[c]);
-      return `ENTRY FIELD SHAPES: ${shapes.join(", ")}. always_inject=true ONLY on the rare entry the story needs in view EVERY turn (e.g. a worn outfit in a romance, money in a heist).` + (off.length ? ` NOT TRACKED in this chat (never propose): ${off.join(", ")}.` : "");
-    }
-    function recentChatLines(count2) {
-      const n = Math.max(0, Math.trunc(Number(count2) || 0));
-      if (!n) return [];
-      const chat = Array.isArray(getContext()?.chat) ? getContext().chat : [];
-      return chat.slice(-n).map((m) => `${m.is_user ? playerLabel() : charLabel(m.name)}: ${String(m.mes ?? "").slice(0, 800)}`);
-    }
-    async function collectContext(scenarioText, { skipCharacters = false, improvedGrounds = false } = {}) {
-      const s = extension_settings[extensionName];
-      const partyCap = Math.max(1, Math.trunc(Number(s.max_party_size) || 6));
-      const d = stateManager.getData();
-      const existingParts = [
-        `<party>${(d.characters || []).map((c) => escAttr2(c.name)).join(", ")}</party>`,
-        `<roster>${(d.roster || []).map((r) => escAttr2(r.name)).join(", ")}</roster>`,
-        `<shared>${(d.sharedResources || []).map((r) => escAttr2(r.name)).join(", ")}</shared>`
-      ];
-      const recent = recentChatLines(s.wizard_chat_messages);
-      const blocks = [
-        // Improved Grounds: stakes/objectives/progression emphasis.
-        ...improvedGrounds ? ["IMPROVED GROUNDS: push the scenario toward concrete stakes, tangible pressure and grounded, earned progression."] : [],
-        // Skip characters: no character guidance — but the scenario sections
-        // must get the FULL depth, not a minimal setup.
-        ...skipCharacters ? [
-          "CHARACTERS: SKIPPED — do NOT propose <party> or <ally> entries, even for named characters.",
-          "THIS IS NOT A MINIMAL SETUP: all the depth that would have gone into character sheets now goes into the scenario itself — richer sharedResources with calibrated quantities and ranges, more custom features, warnings, and progression when growth is implied."
-        ] : [
-          `PARTY CAP: ${partyCap} full character sheets maximum.`,
-          entryFieldShapes(),
-          ...templatePromptBlock(d, escAttr2),
-          ...bondsContextLines(skipCharacters),
-          `SCALING RESOURCES: every combat/effort-capable character ALWAYS carries the core resources Health and Stamina, plus Mana when magic or powers fit their role; a core resource's max may be a formula mixing Level AND attribute names (e.g. "100+(Level*10)", "80+(Endurance*25)") so it grows with the character — reserve formulas for 1-2 of those core stats when growth is implied; situational resources (Ammo, Stress) stay plain numbers.`
-        ],
-        ...chronoContextLines(),
-        "",
-        "EXISTING SETUP (names only — avoid duplicates unless asked):",
-        "<existing>",
-        ...existingParts,
-        "</existing>",
-        "",
-        "RECENT CHAT (context):",
-        ...recent,
-        "",
-        `SCENARIO DESCRIPTION:`,
-        String(scenarioText || "(none provided — infer from the recent chat)")
-      ];
-      const brief = scenarioBriefBlock();
-      if (brief) blocks.push("", brief);
-      logDebug(`setupWizard: deep_context setting = ${s.deep_context}`);
-      if (s.deep_context) {
-        const deep = await buildDeepContext(String(scenarioText || ""), { showAll: true });
-        logDebug(`setupWizard: deep context block ${deep ? `built (${deep.length} chars)` : "EMPTY — skipped"}`);
-        if (deep) blocks.push("", "<deep_context>", deep, "</deep_context>");
-      }
-      blocks.push("Reminder: whatever else you write, deliver the proposal inside <setup>...</setup> — that block is what the system reads.");
-      return blocks.join("\n");
-    }
-    function sanitizeEntry(type, raw) {
-      if (!raw || typeof raw !== "object") return null;
-      const keys = fieldKeysFor(type);
-      const overrides = {};
-      for (const key3 of keys) {
-        if (raw[key3] === void 0 || raw[key3] === null) continue;
-        const field2 = GM_SCHEMA[type].fields.find((f) => f.key === key3);
-        if (field2?.type === "number") {
-          const n = Number(raw[key3]);
-          if (Number.isFinite(n)) overrides[key3] = n;
-        } else if (field2?.type === "checkbox") {
-          const v = raw[key3];
-          overrides[key3] = v === true || String(v).toLowerCase() === "true";
-        } else {
-          overrides[key3] = String(raw[key3]).slice(0, 400);
-        }
-      }
-      if (!overrides.name) return null;
-      return defaultEntry(type, overrides);
-    }
-    function sanitizeList(type, list, cap = MAX_LIST) {
-      return (Array.isArray(list) ? list : []).map((e) => sanitizeEntry(type, e)).filter(Boolean).slice(0, cap);
-    }
-    function sanitizeProposal(parsed) {
-      if (!parsed || typeof parsed !== "object") return null;
-      const s = extension_settings[extensionName];
-      const partyCap = Math.max(1, Math.trunc(Number(s.max_party_size) || 6));
-      const party = (Array.isArray(parsed.party) ? parsed.party : []).slice(0, partyCap).map((raw) => {
-        if (!raw?.name) return null;
-        const lvl = Math.trunc(Number(raw.level));
-        const char = { name: String(raw.name).slice(0, 60), level: Number.isFinite(lvl) && lvl >= 1 ? lvl : null };
-        if (raw.needs_build) {
-          char.needs_build = true;
-          char.buildNote = String(raw.buildNote || raw.note || "").slice(0, 400);
-        }
-        for (const container of CHARACTER_CONTAINERS) {
-          char[container] = containerEnabled(container) ? sanitizeList(CONTAINER_TYPES[container], raw[container]) : [];
-        }
-        if (wireTagEnabled("bond") && raw.bond && typeof raw.bond === "object") {
-          char.bond = { stage: String(raw.bond.stage || "").slice(0, 40), label: String(raw.bond.label || "").slice(0, 160), values: String(raw.bond.values || "").slice(0, 300) };
-        }
-        return char;
-      }).filter(Boolean);
-      const roster = sanitizeList("roster", parsed.roster, MAX_ROSTER);
-      const sharedResources = wireTagEnabled("shared") ? sanitizeList("shared", parsed.sharedResources) : [];
-      const custom = wireTagEnabled("custom") ? sanitizeList("custom", parsed.custom) : [];
-      const warnings = (wireTagEnabled("warning") && Array.isArray(parsed.warnings) ? parsed.warnings : []).map((w) => w?.name ? { name: String(w.name).slice(0, 40), text: String(w.text || "").slice(0, 120) } : null).filter(Boolean).slice(0, MAX_LIST);
-      let card = null;
-      if (parsed.card && typeof parsed.card === "object") {
-        card = Object.fromEntries(TEMPLATE_CONTAINERS.map((k) => [k, sanitizeList(CONTAINER_TYPES[k], parsed.card[k])]));
-        if (!TEMPLATE_CONTAINERS.some((k) => card[k].length)) card = null;
-      }
-      let progression2 = null;
-      if (wireTagEnabled("progression") && parsed.progression && typeof parsed.progression === "object") {
-        const raw = parsed.progression;
-        const num = (v, def, min) => {
-          const n = Number(v);
-          return Number.isFinite(n) ? Math.max(min, n) : def;
-        };
-        progression2 = {
-          enabled: raw.enabled !== false,
-          exp_base: num(raw.exp_base, 100, 1),
-          exp_growth: num(raw.exp_growth, 1.25, 1),
-          max_level: num(raw.max_level, 99, 1),
-          skill_points_per_level: num(raw.skill_points ?? raw.skill_points_per_level, 1, 0),
-          bonus_every: num(raw.bonus_every, 5, 0),
-          attr_points_per_level: num(raw.attr_points ?? raw.attr_points_per_level, 0, 0),
-          attr_cost_every: num(raw.attr_cost_every, 10, 0),
-          attr_starting_budget: num(raw.attr_starting_budget, 20, 0),
-          exp_guidelines: String(raw.exp_guidelines || "").slice(0, 600)
-        };
-      }
-      const bonds = (wireTagEnabled("bonds") && Array.isArray(parsed.bonds) ? parsed.bonds : []).map((b) => {
-        const name = String(b?.name || "").trim().slice(0, 40);
-        if (!name) return null;
-        const start2 = Math.trunc(Number(b.start));
-        const w = (v) => v === void 0 || v === "" || !Number.isFinite(Number(v)) ? void 0 : Math.min(1, Math.max(-1, Number(v)));
-        return {
-          name,
-          start: Number.isFinite(start2) ? Math.min(100, Math.max(0, start2)) : 20,
-          description: String(b.description || "").slice(0, 300),
-          weight: w(b.close ?? b.weight),
-          romance: w(b.romance),
-          hostility: w(b.hostility)
-        };
-      }).filter(Boolean).slice(0, 8);
-      let clock = null;
-      if (wireTagEnabled("clock") && parsed.clock && typeof parsed.clock === "object") {
-        const date = repairDate(parsed.clock.date);
-        const t = parseTimeHM(parsed.clock.time ?? "12:00");
-        if (date && t !== null) clock = { date, time: `${pad2(Math.floor(t / 60))}:${pad2(t % 60)}` };
-      }
-      const plans = (wireTagEnabled("plan") && Array.isArray(parsed.plans) ? parsed.plans : []).map((p) => {
-        const title = String(p?.title || "").trim().slice(0, 120);
-        if (!title) return null;
-        return {
-          title,
-          date: String(p.date || "").replace(/^MM\/DD\/YYYY$/i, "").trim().slice(0, 20),
-          time: String(p.time || "").replace(/^HH:MM$/i, "").trim().slice(0, 10),
-          note: String(p.note || "").trim().slice(0, 300)
-        };
-      }).filter(Boolean).slice(0, 6);
-      return {
-        scenarioName: String(parsed.scenario_name || "Scenario").slice(0, 80),
-        bonds,
-        clock,
-        plans,
-        party,
-        roster,
-        sharedResources,
-        custom,
-        warnings,
-        progression: progression2,
-        card,
-        brief: String(parsed.brief || "").slice(0, 2e3)
-      };
-    }
-    function parseSetupXml(text) {
-      if (!text) return null;
-      const start2 = text.indexOf("<setup");
-      if (start2 === -1) return null;
-      const openEnd = text.indexOf(">", start2);
-      if (openEnd === -1) return null;
-      const close = text.lastIndexOf("</setup>");
-      const inner = text.slice(openEnd + 1, close === -1 ? void 0 : close);
-      const head = parseAttrs(text.slice(start2 + 6, openEnd));
-      const parsed = {
-        scenario_name: head.name || "Scenario",
-        party: [],
-        roster: [],
-        sharedResources: [],
-        custom: [],
-        warnings: []
-      };
-      const CONTAINER_TAGS = Object.fromEntries(Object.entries(PROMPT_CONTAINER_TAGS).map(([container, tag]) => [tag, container]));
-      const charRe = /<char\b([^>]*?)\/>|<char\b([^>]*?)>([\s\S]*?)<\/char>/gi;
-      let m;
-      while ((m = charRe.exec(inner)) !== null) {
-        const attrs = parseAttrs(m[1] || m[2] || "");
-        if (!attrs.name) continue;
-        const char = { name: attrs.name, level: attrs.level };
-        for (const container of Object.values(CONTAINER_TAGS)) char[container] = [];
-        const body2 = m[3] || "";
-        for (const [tag, container] of Object.entries(CONTAINER_TAGS)) {
-          const entryRe = new RegExp(`<${tag}\\b([^>]*?)(?:\\/>|>[\\s\\S]*?<\\/${tag}>)`, "gi");
-          let e;
-          while ((e = entryRe.exec(body2)) !== null) char[container].push(parseAttrs(e[1]));
-        }
-        const bondMatch = /<bond\b([^>]*?)\/?>/i.exec(body2);
-        if (bondMatch) char.bond = parseAttrs(bondMatch[1]);
-        parsed.party.push(char);
-      }
-      let stripped = inner.replace(/<char\b[^>]*?\/>|<char\b[^>]*?>[\s\S]*?<\/char>/gi, " ");
-      const cardMatch = /<card\b[^>]*>([\s\S]*?)<\/card>/i.exec(stripped);
-      if (cardMatch) {
-        parsed.card = { resources: [], attributes: [], traits: [] };
-        for (const [tag, key3] of [["resource", "resources"], ["attribute", "attributes"], ["trait", "traits"]]) {
-          const re = new RegExp(`<${tag}\\b([^>]*?)(?:\\/>|>[\\s\\S]*?<\\/${tag}>)`, "gi");
-          while ((m = re.exec(cardMatch[1])) !== null) parsed.card[key3].push(parseAttrs(m[1]));
-        }
-        stripped = stripped.replace(cardMatch[0], " ");
-      }
-      const bondsMatch = /<bonds\b[^>]*>([\s\S]*?)<\/bonds>/i.exec(stripped);
-      if (bondsMatch) {
-        parsed.bonds = [];
-        const re = /<bar\b([^>]*?)(?:\/>|>[\s\S]*?<\/bar>)/gi;
-        while ((m = re.exec(bondsMatch[1])) !== null) parsed.bonds.push(parseAttrs(m[1]));
-        stripped = stripped.replace(bondsMatch[0], " ");
-      }
-      for (const [tag, key3] of [["ally", "roster"], ["shared", "sharedResources"], ["custom", "custom"], ["warning", "warnings"]]) {
-        const re = new RegExp(`<${tag}\\b([^>]*?)(?:\\/>|>[\\s\\S]*?<\\/${tag}>)`, "gi");
-        while ((m = re.exec(stripped)) !== null) parsed[key3].push(parseAttrs(m[1]));
-      }
-      const progMatch = /<progression\b([^>]*?)(?:\/>|>([\s\S]*?)<\/progression>)/i.exec(stripped);
-      if (progMatch) {
-        const pa = parseAttrs(progMatch[1] || "");
-        parsed.progression = {
-          enabled: pa.enabled !== void 0 ? String(pa.enabled).toLowerCase() === "true" : true,
-          exp_base: pa.exp_base,
-          exp_growth: pa.exp_growth,
-          max_level: pa.max_level,
-          skill_points: pa.skill_points ?? pa.skill_points_per_level,
-          bonus_every: pa.bonus_every,
-          attr_points: pa.attr_points ?? pa.attr_points_per_level,
-          attr_cost_every: pa.attr_cost_every,
-          attr_starting_budget: pa.attr_starting_budget,
-          exp_guidelines: (progMatch[2] ?? "").trim()
-        };
-      }
-      const briefMatch = /<brief>([\s\S]*?)<\/brief>/i.exec(stripped);
-      if (briefMatch) parsed.brief = briefMatch[1].trim();
-      const clockMatch = /<clock\b([^>]*?)\/?>/i.exec(stripped);
-      if (clockMatch) parsed.clock = parseAttrs(clockMatch[1]);
-      parsed.plans = [];
-      const planRe = /<plan\b([^>]*?)(?:\/>|>([\s\S]*?)<\/plan>)/gi;
-      while ((m = planRe.exec(stripped)) !== null) {
-        parsed.plans.push({ ...parseAttrs(m[1]), note: parseAttrs(m[1]).note ?? decodeEntities((m[2] ?? "").trim()) });
-      }
-      return parsed;
-    }
-    async function runSetupLLM(feature, systemPrompt3, userContent) {
-      const reply = await generateFor(feature, [
-        { role: "system", content: systemPrompt3 },
-        { role: "user", content: userContent }
-      ]);
-      const parsed = parseSetupXml(String(reply || ""));
-      if (!parsed) {
-        logDebug("setupWizard: no <setup> block in reply");
-        return null;
-      }
-      return sanitizeProposal(parsed);
-    }
-    function chronoWizard() {
-      return !!gmSettings().feature_chrono;
-    }
-    function chronoContextLines() {
-      if (!chronoWizard()) return [];
-      const cfg = chronoConfig(stateManager.getData());
-      const lines = [];
-      if (cfg.clock) lines.push(`CLOCK: SET (${cfg.clock.date} ${cfg.clock.time}) — do NOT propose <clock>.`);
-      const active = cfg.plans.filter((p) => p.status === "active");
-      if (cfg.plans_on && active.length) lines.push(`EXISTING PLANS (do not repeat): ${active.map((p) => p.title).join("; ")}`);
-      return lines;
-    }
-    function bondsWizard(skipCharacters) {
-      return !skipCharacters && !!gmSettings().feature_bonds;
-    }
-    function bondsContextLines(skipCharacters) {
-      if (!bondsWizard(skipCharacters)) return [];
-      const defs = bondDefs(stateManager.getData());
-      const player = playerLabel();
-      const lines = [`PLAYER CHARACTER (no <bond> for them): ${player}`];
-      if (defs.length) {
-        lines.push(`BOND BARS (fixed for this chat — do NOT propose <bonds>; use exactly these names in <bond values>): ${defs.map((x) => `${x.name} (start ${x.start})`).join(", ")}`);
-      }
-      return lines;
-    }
-    async function generateProposal(scenarioText, { skipCharacters = false, improvedGrounds = false } = {}) {
-      const s = extension_settings[extensionName];
-      if (!s.enabled) return null;
-      try {
-        const card = !skipCharacters && !hasTemplate(stateManager.getData());
-        const systemPrompt3 = systemPromptHeader(card) + (bondsWizard(skipCharacters) ? BONDS_RULE : "") + (chronoWizard() ? CHRONO_RULE : "") + (skipCharacters ? SKIP_CHARACTERS_RULE : "") + (improvedGrounds ? IMPROVED_GROUNDS_RULE : "");
-        const proposal = await runSetupLLM("wizard", systemPrompt3, await collectContext(scenarioText, { skipCharacters, improvedGrounds }));
-        if (!proposal) {
-          logDebug("setupWizard: malformed proposal");
-          return null;
-        }
-        if (skipCharacters) {
-          proposal.party = [];
-          proposal.roster = [];
-        }
-        logDebug(`setupWizard: proposal — party=${proposal.party.length} roster=${proposal.roster.length} shared=${proposal.sharedResources.length} custom=${proposal.custom.length} warnings=${proposal.warnings.length}`);
-        return proposal;
-      } catch (e) {
-        console.error("[Game Manager] setup wizard generation failed:", e);
-        return null;
-      }
-    }
-    function escAttr2(v) {
-      return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-    }
-    function sheetWireLines(c, oneLine3 = false) {
-      const lines = [];
-      for (const container of promptContainers()) {
-        const tag = PROMPT_CONTAINER_TAGS[container];
-        for (const e of c?.[container] || []) {
-          const attrs = wireAttrs(e).map(([k, v]) => `${k}="${escAttr2(oneLine3 ? String(v ?? "").replace(/\s+/g, " ").trim() : v)}"`).join(" ");
-          lines.push(`<${tag} ${attrs}/>`);
-        }
-      }
-      return lines;
-    }
-    function characterToXml(c) {
-      const lvl = Math.trunc(Number(c?.level ?? c?.progression?.level));
-      return [
-        `<char name="${escAttr2(c?.name)}"${Number.isFinite(lvl) && lvl >= 1 ? ` level="${lvl}"` : ""}>`,
-        ...sheetWireLines(c, true),
-        "</char>"
-      ].join("\n");
-    }
-    function proposalToPromptXml(p) {
-      const lines = [`<setup name="${escAttr2(p.scenarioName)}">`];
-      if (p.card) {
-        lines.push("<card>");
-        for (const k of TEMPLATE_CONTAINERS) {
-          for (const e of p.card[k] || []) {
-            lines.push(`<${CONTAINER_TYPES[k]} ${wireAttrs(e).filter(([key3]) => key3 !== "value").map(([key3, v]) => `${key3}="${escAttr2(v)}"`).join(" ")}/>`);
-          }
-        }
-        lines.push("</card>");
-      }
-      for (const c of p.party || []) {
-        const lvl = Math.trunc(Number(c.level));
-        lines.push(`<char name="${escAttr2(c.name)}"${Number.isFinite(lvl) && lvl >= 1 ? ` level="${lvl}"` : ""}>`);
-        lines.push(...sheetWireLines(c));
-        if (c.bond) lines.push(`<bond stage="${escAttr2(c.bond.stage || "")}" values="${escAttr2(c.bond.values)}"/>`);
-        lines.push("</char>");
-      }
-      if (p.bonds?.length) {
-        const wAttr = (k, v) => v === void 0 ? "" : ` ${k}="${escAttr2(v)}"`;
-        lines.push(`<bonds>${p.bonds.map((b) => `<bar name="${escAttr2(b.name)}" start="${escAttr2(b.start)}"${wAttr("close", b.weight)}${wAttr("romance", b.romance)}${wAttr("hostility", b.hostility)} description="${escAttr2(b.description)}"/>`).join("")}</bonds>`);
-      }
-      for (const a of p.roster || []) lines.push(`<ally name="${escAttr2(a.name)}" note="${escAttr2(a.note)}"/>`);
-      for (const r of p.sharedResources || []) lines.push(`<shared name="${escAttr2(r.name)}" qty="${escAttr2(r.qty)}" description="${escAttr2(r.description)}" always_inject="${r.always_inject ? "true" : "false"}"/>`);
-      for (const c of p.custom || []) lines.push(`<custom name="${escAttr2(c.name)}" value="${escAttr2(c.value)}" description="${escAttr2(c.description)}"/>`);
-      for (const w of p.warnings || []) lines.push(`<warning name="${escAttr2(w.name)}" text="${escAttr2(w.text)}"/>`);
-      if (p.brief) lines.push(`<brief>${escAttr2(p.brief)}</brief>`);
-      if (p.clock) lines.push(`<clock date="${escAttr2(p.clock.date)}" time="${escAttr2(p.clock.time)}"/>`);
-      for (const pl of p.plans || []) {
-        const opt = [pl.date ? ` date="${escAttr2(pl.date)}"` : "", pl.time ? ` time="${escAttr2(pl.time)}"` : ""].join("");
-        lines.push(`<plan title="${escAttr2(pl.title)}"${opt}>${escAttr2(pl.note)}</plan>`);
-      }
-      if (p.progression) {
-        const g = p.progression;
-        lines.push(`<progression enabled="${g.enabled !== false ? "true" : "false"}" exp_base="${escAttr2(g.exp_base)}" exp_growth="${escAttr2(g.exp_growth)}" max_level="${escAttr2(g.max_level ?? 99)}" skill_points="${escAttr2(g.skill_points_per_level)}" bonus_every="${escAttr2(g.bonus_every)}" attr_points="${escAttr2(g.attr_points_per_level)}" attr_cost_every="${escAttr2(g.attr_cost_every)}" attr_starting_budget="${escAttr2(g.attr_starting_budget)}">${escAttr2(g.exp_guidelines || "")}</progression>`);
-      }
-      lines.push("</setup>");
-      return lines.join("\n");
-    }
-    async function collectRefineContext(proposal, feedback, scenarioText, { skipCharacters = false, improvedGrounds = false } = {}) {
-      const s = extension_settings[extensionName];
-      const partyCap = Math.max(1, Math.trunc(Number(s.max_party_size) || 6));
-      const blocks = [
-        // Improved Grounds: stakes/objectives/progression emphasis for the pass.
-        ...improvedGrounds ? ["IMPROVED GROUNDS: push the scenario toward concrete stakes, tangible pressure and grounded, earned progression."] : [],
-        ...skipCharacters ? [
-          "CHARACTERS: SKIPPED — keep the proposal free of <party> and <ally> entries.",
-          "THIS IS NOT A MINIMAL SETUP: deepen sharedResources, custom features, warnings and progression instead."
-        ] : [
-          `PARTY CAP: ${partyCap} full character sheets maximum.`,
-          entryFieldShapes(),
-          ...templatePromptBlock(stateManager.getData(), escAttr2),
-          ...bondsContextLines(skipCharacters),
-          `SCALING RESOURCES: every combat/effort-capable character ALWAYS carries the core resources Health and Stamina, plus Mana when magic or powers fit their role — restore any missing core resource; a core resource's max may be a formula mixing Level AND attribute names (e.g. "100+(Level*10)", "80+(Endurance*25)") so it grows with the character — reserve formulas for 1-2 of those core stats when growth is implied; situational resources (Ammo, Stress) stay plain numbers.`
-        ],
-        ...chronoContextLines(),
-        "",
-        "RECENT CHAT (context):",
-        ...recentChatLines(s.wizard_chat_messages),
-        "",
-        "SCENARIO DESCRIPTION:",
-        String(scenarioText || "(none provided — infer from the recent chat)"),
-        "",
-        "CURRENT PROPOSAL (improve THIS — keep what works, deepen what is shallow):",
-        proposalToPromptXml(proposal),
-        "",
-        "REFINEMENT FEEDBACK:",
-        String(feedback || "(none — deepen the setup on your own judgment: richer sheets, deliberate values, no filler)")
-      ];
-      const brief = scenarioBriefBlock();
-      if (brief) blocks.push("", brief);
-      if (s.deep_context) {
-        const deep = await buildDeepContext(String(scenarioText || ""), { showAll: true });
-        if (deep) blocks.push("", "<deep_context>", deep, "</deep_context>");
-      }
-      return blocks.join("\n");
-    }
-    async function refineProposal(proposal, feedback, scenarioText, { skipCharacters = false, improvedGrounds = false } = {}) {
-      const s = extension_settings[extensionName];
-      if (!s.enabled || !proposal) return null;
-      try {
-        const card = !skipCharacters && !hasTemplate(stateManager.getData());
-        const systemPrompt3 = refinePromptHeader(card) + (bondsWizard(skipCharacters) ? BONDS_RULE : "") + (chronoWizard() ? CHRONO_RULE : "") + (skipCharacters ? SKIP_CHARACTERS_RULE : "") + (improvedGrounds ? IMPROVED_GROUNDS_RULE : "");
-        const refined = await runSetupLLM("wizardRefine", systemPrompt3, await collectRefineContext(proposal, feedback, scenarioText, { skipCharacters, improvedGrounds }));
-        if (!refined) {
-          logDebug("setupWizard: malformed refined proposal");
-          return null;
-        }
-        if (skipCharacters) {
-          refined.party = [];
-          refined.roster = [];
-        }
-        logDebug(`setupWizard: refined proposal — party=${refined.party.length} roster=${refined.roster.length} shared=${refined.sharedResources.length} custom=${refined.custom.length} warnings=${refined.warnings.length}`);
-        return refined;
-      } catch (e) {
-        console.error("[Game Manager] setup wizard refinement failed:", e);
-        return null;
-      }
-    }
-    function applyProposal(proposal, mode = "replace") {
-      if (!proposal || typeof proposal !== "object") return false;
-      const d = stateManager.getData();
-      if (mode === "replace") {
-        d.characters = [];
-        d.roster = [];
-        d.sharedResources = [];
-        d.custom = [];
-        d.warnings = [];
-        delete d.actions;
-        d.activeCharacterId = null;
-        if (proposal.bonds?.length) stateManager.setBondDefs([]);
-        const cc = chronoConfig(d);
-        cc.schedules = {};
-        cc.plans = [];
-        if (proposal.clock) cc.clock = null;
-      }
-      if (mode === "replace") {
-        delete d.progression;
-      }
-      if (proposal.progression) {
-        d.progression = { ...proposal.progression };
-      }
-      if (proposal.card && !hasTemplate(d)) {
-        syncTemplate(d, structuredClone(proposal.card));
-      }
-      if (proposal.bonds?.length && !bondDefs(d).length) {
-        stateManager.setBondDefs(proposal.bonds.map((b) => ({ ...b })));
-      }
-      const players = playerNames();
-      for (const raw of proposal.party || []) {
-        const templateEntries = {};
-        for (const container of CHARACTER_CONTAINERS) {
-          templateEntries[container] = raw[container] || [];
-        }
-        const char = stateManager.addCharacter(String(raw.name || "Unnamed"), templateEntries);
-        if (raw.level && progression.isEnabled()) {
-          char.progression = { ...progression.trackOf(char), level: Math.max(1, Math.trunc(Number(raw.level))) };
-        }
-        if (raw.needs_build) {
-          char.needs_build = true;
-          char.buildNote = String(raw.buildNote || raw.note || "");
-        }
-        if (raw.bond && bondDefs(d).length && !isPlayerSheet(char, players)) {
-          const bond = ensureBond(char, d);
-          bond.label = String(raw.bond.label || "").trim();
-          for (const [, name, num] of String(raw.bond.values || "").matchAll(/([^,;=:]+?)\s*[=:]\s*(\d+)/g)) {
-            const def = matchDef(bondDefs(d), name);
-            if (def) bond.values[def.id] = Math.min(100, Math.max(0, Number(num)));
-          }
-          bond.stage = initialStage(d, char, raw.bond.stage);
-        }
-      }
-      for (const entry of proposal.roster || []) {
-        stateManager.addRosterEntry({ name: entry.name, note: entry.note || "", needs_build: true });
-      }
-      for (const entry of proposal.sharedResources || []) {
-        stateManager.addSharedEntry({
-          name: entry.name,
-          qty: Number(entry.qty) || 0,
-          description: entry.description || "",
-          always_inject: !!entry.always_inject
-        });
-      }
-      for (const entry of proposal.custom || []) {
-        stateManager.addCustomEntry({ name: entry.name, value: entry.value || "", description: entry.description || "", always_inject: !!entry.always_inject });
-      }
-      for (const w of proposal.warnings || []) {
-        stateManager.setWarning({ name: w.name, text: w.text });
-      }
-      const briefText = String(proposal.brief || "").trim();
-      const applyBrief = proposal.applyBrief ?? !getScenarioBriefText();
-      if (briefText && applyBrief) {
-        setScenarioBrief({ text: briefText });
-      }
-      if (proposal.clock && !chronoConfig(d).clock) {
-        stateManager.setClock(proposal.clock.date, proposal.clock.time, { silent: true });
-      }
-      for (const pl of proposal.plans || []) stateManager.addPlan(pl, { silent: true });
-      stateManager.emitChange(mode === "replace" ? "wizard_replace" : "wizard_merge");
-      logDebug(`setupWizard: proposal applied (${mode})`);
-      return true;
-    }
-    var MAX_ROSTER, MAX_LIST, TAG_CONTAINERS, CARD_SHAPE_LINE, CARD_RULE, RESPONSE_SHAPE_LINES, systemPromptHeader, refinePromptHeader, SKIP_CHARACTERS_RULE, IMPROVED_GROUNDS_RULE, BONDS_RULE, CHRONO_RULE, PROMPT_CONTAINER_TAGS, wireAttrs;
-    var init_setupWizard = __esm({
-      "core/setupWizard.js"() {
-        init_context();
-        init_constants();
-        init_debug();
-        init_stateManager();
-        init_bonds();
-        init_progression();
-        init_schemas();
-        init_toolParser();
-        init_chrono();
-        init_connectionService();
-        init_loreContext();
-        init_scenarioBrief();
-        init_features();
-        init_cardTemplates();
-        MAX_ROSTER = 24;
-        MAX_LIST = 20;
-        TAG_CONTAINERS = Object.fromEntries(Object.entries(GM_SCHEMA).map(([type, def]) => [type, def.container]));
-        CARD_SHAPE_LINE = '<card><resource name="Health" min="0" max="100" description="..."/><attribute name="Strength" description="..."/><trait name="Mood" description="How they feel right now; shifts with events" always_inject="true"/></card> <!-- STANDARD CARD: the entries EVERY party character carries (no values here) -->';
-        CARD_RULE = `
-- STANDARD CARD: list ONCE in <card> the resources, attributes and details that EVERY party character shares (the scenario's stat block: Health, Stamina, Mood...), with names, ranges and descriptions (for a detail: what it tracks). Mark always_inject="true" on the entries the story must see every turn — usually the details (clothing, mood, appearance). Every <char> then carries all of them with its own values; role-specific extras (a gunner's Ammo) stay on that character only. Omit <card> when the characters share nothing.`;
-        RESPONSE_SHAPE_LINES = [
-          '<setup name="<short scenario title>">',
-          CARD_SHAPE_LINE,
-          "<party> <!-- FULLY tracked characters, at most the given party cap -->",
-          '<char name="..." level="N"> <!-- level: progression level when a <progression> block is proposed (see rules); omit it without progression -->',
-          '<resource name="Health" value="80" min="0" max="100" description="..."/> <!-- max: plain number, OR a formula with Level / attribute names (e.g. "100+(Level*10)") for stats meant to grow with level; the description of anything that changes on its own states the drift rate (e.g. "rises 1 per scene; a meal resets it") -->',
-          '<attribute name="Strength" value="5" description="..."/>',
-          '<trait name="Clothing" value="Grey wool coat, scuffed boots"/> <!-- free-text detail the story keeps changing: clothing, appearance, mood, current goal -->',
-          '<item name="Rope" qty="1" description="..."/>',
-          '<skill name="Fireball" cost="10 Mana" cooldown="2" description="..."/> <!-- cooldown in messages; 0 or omitted = always ready -->',
-          '<passive name="Tough" ptype="stat" description="..."/> <!-- ptype: special|stat -->',
-          '<status name="Dazed" modifiers="Aim -2" effect="..."/> <!-- TEMPORARY conditions only, removed when they end -->',
-          `<bond stage="Known" values="Trust=45, Affection=60"/> <!-- where THIS character stands with the player (never on the player's own character) -->`,
-          "</char>",
-          "</party>",
-          '<ally name="..." note="<one line: who they are, why they matter>"/>',
-          '<shared name="Dinheiro" qty="150" description="..." always_inject="false"/>',
-          '<custom name="Seeds" value="Pouch" description="..."/> <!-- gimmick, objective, clock or note -->',
-          '<progression enabled="true" exp_base="100" exp_growth="1.10" max_level="90" skill_points="1" bonus_every="5" attr_points="0" attr_cost_every="10" attr_starting_budget="20">EXP guidelines: dynamic grants + level tiers (see rules)</progression>',
-          '<warning name="Food" text="<under 15 words, imminent need>"/>',
-          `<bonds><bar name="Trust" start="20" close="0.5" romance="0.3" hostility="-0.4" description="..."/><bar name="Affection" start="15" close="0.7" romance="0.8" hostility="-0.3" description="..."/></bonds> <!-- the chat's relationship bars, 0-100; omit when the input lists BOND BARS -->`,
-          '<clock date="MM/DD/YYYY" time="HH:MM"/> <!-- the in-fiction date and 24h time where the story stands; omit when the input says CLOCK: SET -->',
-          '<plan title="<what, with whom, where>" date="MM/DD/YYYY" time="HH:MM">short note</plan> <!-- arrangements the scenario already made; time/date optional -->',
-          "<brief>2-6 plain sentences: premise, tone, how the world works, what the stakes are</brief>",
-          "</setup>"
-        ];
-        systemPromptHeader = (card) => [
-          "You are the setup engine of a tabletop-style roleplay tracker.",
-          "You receive a scenario description (and possibly the recent chat) and propose the tracked setup for it.",
-          "Respond with ONLY the <setup> XML block (no markdown fences, no prose), with this shape:",
-          responseShape(card),
-          "",
-          "Rules:",
-          "- PARTY vs ROSTER: only characters who actively adventure with the player get a full party sheet. Every other named ally (gacha rosters can be DOZENS) goes to roster as a one-liner. Respect the party cap.",
-          "- CHARACTER SHEETS: YOU decide which systems each character uses. Give a character containers ONLY when they matter for THEM (a brute: resources+attributes; a mage: skills+passives; a quartermaster: inventory). Empty arrays are correct when a system does not apply to that character.",
-          "- Stats, ranges and quantities must be deliberate — reflect each character's role and the scenario's pressure. No filler, no identical sheets.",
-          "- Every entry gets a short, IN-WORLD description — a fact about the thing itself, never meta commentary ('tracks', 'resource for', 'important for this character'). Example: 'Standard sidearm; reliable, low recoil.' Never leave descriptions empty.",
-          "- NO PURPLE PROSE: descriptions are plain and factual — one short sentence, concrete words, no flowery or literary language, no stacked adjectives, no metaphors or atmosphere. Write like a gear tag, not a novel: 'Old service revolver, six shots' — NOT 'a weathered relic of a bygone war that whispers of battles long past'.",
-          "- Resources are turn-to-turn meters updated during play (Health, Stamina, Ammo, Sanity, Stress) with sensible custom ranges (Health 0-100, Ammo 0-36 = one revolver loadout). Attributes are milestone stats (Strength, Fortitude, Dexterity, Charisma) without hard caps, changed rarely. Only include entries that matter for THIS scenario — no filler.",
-          "- CALIBRATE NUMBERS to the world: starting quantities and ranges must imply real scale and purchasing power (e.g. Dollars 150 when a meal costs 15; rations counted in days; Health 30 = badly wounded). Anchor non-obvious scales in the description (e.g. 'a meal costs about 15').",
-          "- DRIFT RATES: anything that changes ON ITS OWN as time passes (Hunger, Fatigue, rations, perishable items, clocks, alert levels, fuel) MUST state in its description HOW MUCH it decays/increases and on what cadence — per message, scene, day or rest — plus what reverses or resets it ('Hunger rises 1 per scene; a full meal resets it to 0', 'Rations fall by 1 per day of travel'). Values that only move through play (Health, Ammo, money) get no invented drift.",
-          "- sharedResources are party-wide and managed by the USER (money, food, expendables). Mark one always_inject: true ONLY if its value is relevant almost every turn (e.g. money).",
-          "- custom features are AI-managed PARTY-WIDE entries whose value/state evolves during play and which the AI rewrites with tool calls (planted seeds: sprouting, base alert level: rising, ongoing ritual: stage 2/3). They are NOT relationship or intimacy meters, NOT per-character stats or conditions (put those on that character's sheet — temporary conditions like Dazed are <status> entries with explicit modifiers), NOT user-managed supplies (those are sharedResources). Custom entries are NOT limited to gimmicks: use them for ANYTHING the scenario benefits from tracking — objectives, clocks and deadlines, faction standings, or NOTES (hidden lore, secrets, plans, leads the GM should remember). Notes are visible to the user in the party-wide Custom tab — write them as the scenario's memory, not player-facing spoilers in the name.",
-          "- warnings are minimalist imminent-need remarks about the PARTY AS A WHOLE (food, water, approaching danger), under 15 words. They never describe one character's personal state.",
-          "- OWNERSHIP TEST — apply to EVERY shared/custom/warning entry: if it is about ONE named character (their hunger, health, mood, condition, stats), it belongs on THAT character's sheet as a resource/attribute/status — NEVER in a party-wide section. Party-wide entries must be true for the whole group and must not name a single character. 'Hunger — Cerberos is starving' is WRONG: it is a Hunger resource on Cerberos's sheet (or, only if the ENTIRE party shares the need, a nameless party-wide warning).",
-          "- If the scenario implies survival pressure (food, water, enemies, territory), make it tangible through sharedResources + warnings for the group, and per-character resources/statuses for individual states. If it is purely casual, keep the setup minimal.",
-          "- PROGRESSION: include <progression> ONLY when the scenario implies growth over time (combat, leveling, long campaigns). Set max_level to the world's level cap (infer from context/lorebook; otherwise 99). Keep exp_growth LOW — compounding is brutal: 1.10 or less for caps of 30+, 1.05 or less for caps of 50+, never above 1.25 — and calibrate exp_base (EXP for the first level-up) so the PACE is right, not the growth. Set skill_points per level (bonus_every: +1 extra point every N levels, 0 = off). Attribute points are a second currency the PLAYER spends to raise attributes: attr_points per level (0 = off), attr_cost_every (raising costs +1 extra point per N current value, 0 = flat), attr_starting_budget (the TOTAL attribute points a fresh level-1 character should have). Omit the tag for purely casual scenarios.",
-          "- EXP GUIDELINES (the tag's text) must be DYNAMIC, never a static table — grants scale with level so late levels stay reachable. Template: a per-level grant formula ('standard victory over a level-L foe = L*10 EXP' — pick the factor so 3 standard victories roughly cover the next level-up at mid levels), difficulty multipliers (minion = half or less, elite = x2, boss = x3-4), EXP buffs (clever solutions, quests, great play = +25-50%), and 3-4 named TIER anchors matching the world's seniority ladder ('fresh recruit = 1, seasoned soldier = 20, veteran knight = 45, legendary hero = max_level'). Example: 'Standard victory = level*10 EXP; minion half, elite x2, boss x3; quests +50%. Tiers: recruit=1, soldier=20, knight=45, legendary hero=90.'",
-          "- LEVELS: when you propose a <progression> block, EVERY <char> carries a level attribute that matches their background — level 1 ONLY for genuine beginners (fresh recruits, newly awakened heroes); veterans, career soldiers, established mages and mid-campaign joiners sit higher, using the tier anchors from the EXP guidelines. max_level is the hard cap — no character sits above it. Scale each character's attribute totals and core resources to their level (roughly attr_starting_budget plus attr_points per level above 1) so an experienced fighter never reads like a raw recruit.",
-          "- BRIEF: the <brief> is the scenario explanation every other engine of this game reads before judging anything. Plain, factual, no purple prose: premise, tone (grim, cozy, comedic...), how the world works (magic, tech, economy, danger level), and what the player is up against. When a SCENARIO BRIEF is given in the input, keep its facts — the player wrote it.",
-          "- Omit tags that do not apply (an empty <setup> is valid). Never invent entries outside the given shapes."
-        ].join("\n") + (card ? CARD_RULE : "");
-        refinePromptHeader = (card) => [
-          "You are the setup engine of a tabletop-style roleplay tracker, running a REFINEMENT pass on an earlier proposal.",
-          "You receive the CURRENT proposal (XML), the scenario and refinement feedback, and return an IMPROVED proposal.",
-          "Respond with ONLY the <setup> XML block (no markdown fences, no prose), with this shape:",
-          responseShape(card),
-          "",
-          "Rules:",
-          "- DEPTH OVER BREADTH: replace generic/shallow entries with concrete, scenario-grounded ones. Every value must be deliberate.",
-          "- CHARACTER SHEETS: YOU decide which systems each character uses. Give a character containers ONLY when they matter for THEM (a brute: resources+attributes; a mage: skills+passives; a quartermaster: inventory). Empty arrays are correct when a system does not apply to that character.",
-          "- Stats, ranges and quantities must reflect each character's role and the scenario's pressure — no filler, no identical sheets.",
-          "- Resources are turn-to-turn meters updated during play (Health, Stamina, Ammo, Sanity, Stress) with sensible custom ranges. Attributes are milestone stats (Strength, Fortitude, Dexterity, Charisma) without hard caps, changed rarely.",
-          "- Every entry carries a short, IN-WORLD description — a fact about the thing itself, never meta commentary ('tracks', 'resource for', 'important because'). Fill any that are missing, vague or meta.",
-          "- NO PURPLE PROSE: rewrite any flowery or literary description as a plain, factual one-liner — concrete words only, no stacked adjectives, no metaphors or atmosphere.",
-          "- CALIBRATE NUMBERS to the world: quantities and ranges must imply real scale and purchasing power (e.g. Dollars 150 when a meal costs 15). Anchor non-obvious scales in the description.",
-          "- DRIFT RATES: every entry that naturally decays/increases over time (Hunger, rations, perishables, clocks, alert levels...) carries the rate IN ITS description — how much per message/scene/day/rest and what reverses or resets it. Fill in any that are missing, vague or silent about drift.",
-          "- Preserve everything the feedback does not ask to change — especially names and entries the user may have edited by hand.",
-          "- PARTY vs ROSTER: only active companions get full sheets; everyone else stays a roster one-liner. Respect the party cap.",
-          "- sharedResources stay party-wide and user-managed (money, food, expendables) — keep always_inject: true ONLY on the one whose value is relevant almost every turn (e.g. money); custom features stay AI-managed PARTY-WIDE entries — gimmicks, objectives, clocks, or hidden notes (secrets, plans, leads; visible in the Custom tab, never relationship/intimacy meters or per-character stats); warnings stay minimalist imminent-need remarks about the whole party, under 15 words.",
-          "- If the scenario implies survival pressure (food, water, enemies, territory), keep it tangible through sharedResources + warnings for the group and per-character resources/statuses for individual states. If it is purely casual, keep the setup minimal.",
-          "- Preserve the <progression> block exactly as given unless the feedback asks to change it.",
-          "- Keep the <brief> (plain scenario explanation: premise, tone, world rules, stakes); sharpen it only where it is vague or the feedback asks.",
-          "- LEVELS: keep each <char>'s level attribute from the current proposal unless the feedback asks to change it.",
-          "- OWNERSHIP TEST — apply to EVERY shared/custom/warning entry: if it is about ONE named character (their hunger, health, mood, condition, stats), MOVE it onto that character's sheet as a resource/attribute/status. Party-wide entries must be true for the whole group and must not name a single character.",
-          "- Omit tags that do not apply (an empty <setup> is valid). Never invent entries outside the given shapes."
-        ].join("\n") + (card ? CARD_RULE.replace("list ONCE", "keep (or, when missing, list ONCE)") : "");
-        SKIP_CHARACTERS_RULE = "\n- SKIP CHARACTERS MODE is active: propose NO <party> and NO <ally> entries, even if the scenario names characters. This is NOT a minimal setup — redirect ALL of the depth you would have spent on character sheets into the scenario itself: richer sharedResources (calibrated quantities and ranges), more custom features, warnings, and progression when growth is implied. Calibrate everything exactly as the other rules demand.";
-        IMPROVED_GROUNDS_RULE = [
-          "",
-          "- IMPROVED GROUNDS is active: ground the scenario HARD and give it teeth.",
-          "  - STAKES: make concrete what the party stands to lose (people, home, time, legitimacy). Anchor the pressure in sharedResources that actually deplete and warnings that name the approaching cost.",
-          "  - NOTES (optional, never obligatory): when the scenario naturally suggests them, custom features may carry notes that hint at goals, leads or opportunities — let players discover direction instead of handing it over.",
-          "  - GROUNDED PROGRESSION: when growth is implied, include a calibrated <progression> block whose exp guidelines match the world's pace — progress must be earned through play, not granted.",
-          "  - CONSEQUENCES: the setup must imply that ignoring the pressure changes the scenario (deadlines pass, rivals act). Reflect that in custom features with states that can worsen."
-        ].join("\n");
-        BONDS_RULE = [
-          "",
-          "- BONDS are active: they track where each NPC stands with the PLAYER'S character (never the reverse, never between NPCs).",
-          "  - <bonds>: 2-5 relationship bars that fit THIS scenario (a romance: Affection, Trust, Tension; a crime drama: Loyalty, Fear, Respect), each 0-100 with a start value for a stranger and a one-line, in-world description of what raises or lowers it. Each bar also weighs -1..1 into three scores: close (friendship ladder), romance (Crush) and hostility (Wary/Hostile); negative counts against. At least one bar needs a positive romance weight for romance to be possible. Skip <bonds> when the input lists the chat's BOND BARS — use those names exactly.",
-          "  - Every party <char> other than the player's own character gets one <bond>: a stage (Stranger, Neutral, Known, Friend, Best friend, Crush, Wary or Hostile) for the relationship as it stands, and values for EVERY bar that support that stage (strangers sit near the start values; old friends, rivals and lovers do not)."
-        ].join("\n");
-        CHRONO_RULE = [
-          "",
-          "- TIME is active: the game keeps a world clock and the plans characters make itself.",
-          "  - <clock>: the in-fiction date (MM/DD/YYYY, a real 4-digit year that fits the setting) and 24h time where the story stands now, inferred from the scenario and chat (default 12:00). Skip it when the input says CLOCK: SET.",
-          "  - <plan>: 0-3 casual arrangements the scenario or chat ALREADY makes for the coming days (an appointment, a meeting, a dinner, an event someone expects), dated from the clock. None is the norm; never goals, quests or invented errands. Skip titles the input lists as EXISTING PLANS.",
-          "  - Clocks and appointments go in these tags — NEVER as <custom> entries."
-        ].join("\n");
-        PROMPT_CONTAINER_TAGS = Object.fromEntries(CHARACTER_CONTAINERS.map((c) => [c, CONTAINER_TYPES[c]]));
-        wireAttrs = (e) => Object.entries(e).filter(([k, v]) => k !== "id" && k !== "tid" && !((k === "always_inject" || k === "inject_description") && !v) && !(k === "description" && !v));
-      }
-    });
-    async function runCharLLM(systemPrompt3, userContent, name, feature) {
-      const reply = await generateFor(feature, [
-        { role: "system", content: systemPrompt3 },
-        { role: "user", content: `${userContent}
-
-Reminder: whatever else you write, deliver the proposal inside <setup>...</setup> — that block is what the system reads.` }
-      ]);
-      const proposal = sanitizeProposal(parseSetupXml(String(reply || "")));
-      const char = proposal?.party?.[0] || null;
-      if (!char) {
-        logDebug("characterGenerator: no <char> in reply");
-        return null;
-      }
-      if (feature !== "randomEnemy") char.name = name;
-      return char;
-    }
-    function progressionBlocks(targetLevel = null, isEnemy = false) {
-      if (!progression.isEnabled()) {
-        logDebug("characterGenerator: progressionBlocks — progression DISABLED, no level anchor sent to the LLM");
-        return [];
-      }
-      const partyLevel = progression.partyLevel();
-      const cap = Math.max(1, Math.trunc(Number(progression.getConfig().max_level) || 99));
-      const tiers = String(progression.getConfig().exp_guidelines || "").trim();
-      const explicit = targetLevel === null || targetLevel === void 0 || targetLevel === "" ? 0 : Math.max(1, Math.trunc(Number(targetLevel) || 0));
-      const budget = (lvl) => progression.attrBudgetForLevel(lvl);
-      const cfgP = progression.getConfig();
-      const per = Math.max(0, Math.trunc(Number(cfgP.attr_points_per_level) || 0));
-      const start2 = Math.max(0, Math.trunc(Number(cfgP.attr_starting_budget) || 0));
-      const budgetRule = per > 0 ? `TOTAL attribute points at level L = ${start2} + (L-1)*${per}` : `TOTAL attribute points at any level = ${start2}`;
-      const anchor = explicit ? isEnemy ? `THIS ENEMY is level ${explicit} (the party is around level ${partyLevel}) — calibrate its total attribute points to roughly ${budget(explicit)} and scale starting resources (Health and similar) to that threat level.` : `THIS CHARACTER joins the party at level ${explicit} (the party is around level ${partyLevel}) — calibrate their total attribute points to roughly ${budget(explicit)} and scale starting resources (Health and similar) to that level.` : `No level was given — judge this character's level from THEIR OWN background (details, recent chat, reference levels${isEnemy ? "; fair fight = the party's level, a boss above it, a minion below it" : "; it can be anything from 1 to the cap — do NOT copy the party's level"}) and report it in <char level="...">. Level 1 only for genuine beginners. ${budgetRule}. Scale starting resources (Health and similar) to that level.`;
-      logDebug(`characterGenerator: progressionBlocks — partyLevel=${partyLevel}, explicitTarget=${explicit || "(none — auto infer)"}, cap=${cap}, budgetRule="${budgetRule}"`);
-      return [
-        "PROGRESSION ACTIVE: the party is around level " + partyLevel + ".",
-        anchor,
-        `LEVEL CAP: ${cap} — never report a level above it.`,
-        ...tiers ? [`TIER ANCHORS (world seniority ladder): ${tiers}`] : []
-      ];
-    }
-    function enemyBlocks() {
-      return [
-        "ENEMY SHEET: this character is a HOSTILE threat tracked in the Enemies tab, not a party member.",
-        "- Bias toward combat-relevant containers: Health-style resources, attributes, skills and passives. Inventory only when they carry loot; statuses only for conditions they ALREADY start with.",
-        "- Calibrate danger against the party: a fair fight at the party's level, a boss above it, a minion below it."
-      ];
-    }
-    function briefBlocks({ name, details, references, level = null, kind = "party", useCard = true }) {
-      const d = stateManager.getData();
-      const existingParts = [
-        `<party>${(d.characters || []).map((c) => escAttr(c.name)).join(", ")}</party>`,
-        `<roster>${(d.roster || []).map((r) => escAttr(r.name)).join(", ")}</roster>`,
-        ...kind === "enemy" ? [`<enemies>${(d.enemies || []).map((e) => escAttr(e.name)).join(", ")}</enemies>`] : []
-      ];
-      const blocks = [
-        entryFieldShapes(),
-        // Party members follow the chat's standard card; enemies only when
-        // the chat's card covers them (the card dialog's enemy option).
-        ...(kind !== "enemy" || enemiesFollowCard(d)) && useCard ? templatePromptBlock(d, escAttr) : [],
-        ...progressionBlocks(level, kind === "enemy"),
-        ...kind === "enemy" ? enemyBlocks() : [],
-        "",
-        "EXISTING SETUP (names only — the new character must not duplicate them):",
-        "<existing>",
-        ...existingParts,
-        "</existing>",
-        "",
-        "NEW CHARACTER BRIEF:",
-        name ? `name: ${name}` : "Choose an original name that fits the brief.",
-        `details: ${String(details || "").trim() || "(none — infer from the recent chat and references)"}`
-      ];
-      if (references.length) {
-        blocks.push(
-          "",
-          "REFERENCE CHARACTERS (mirror their stat structure, names and ranges; adapt values to THIS character):",
-          ...references.map(characterToXml)
-        );
-      }
-      return blocks;
-    }
-    async function deepContextBlocks(details) {
-      const s = extension_settings[extensionName];
-      const brief = scenarioBriefBlock();
-      const out = brief ? ["", brief] : [];
-      if (!s.deep_context) return out;
-      const deep = await buildDeepContext(String(details || ""), { showAll: true });
-      return deep ? [...out, "", "<deep_context>", deep, "</deep_context>"] : out;
-    }
-    function chatBlocks(count2 = null) {
-      const s = extension_settings[extensionName];
-      const lines = recentChatLines(count2 ?? s.wizard_chat_messages);
-      return lines.length ? ["", "RECENT CHAT (context):", ...lines] : [];
-    }
-    function enemyFallbackReferences(name) {
-      const needle = String(name || "").trim().toLowerCase();
-      return (stateManager.getData().enemies || []).filter((e) => e.name && String(e.name).trim().toLowerCase() !== needle && e.state?.mode !== "dead").slice(0, 3);
-    }
-    async function generateCharacterProposal({ name, details, references = [], level = null, kind = "party", chatMessages = null, feature = kind === "enemy" ? "enemy" : "character", useCard = true } = {}) {
-      const s = extension_settings[extensionName];
-      if (!s.enabled) return null;
-      try {
-        const refs = kind === "enemy" && !(references || []).length ? enemyFallbackReferences(name) : references;
-        const blocks = [
-          ...briefBlocks({ name, details, references: refs, level, kind, useCard }),
-          ...await deepContextBlocks(details),
-          ...chatBlocks(chatMessages)
-        ];
-        const header2 = feature === "randomEnemy" ? charPromptHeader().replace("named exactly as requested", "with a new, distinctive name of your choice") : charPromptHeader();
-        const char = await runCharLLM(header2, blocks.join("\n"), name, feature);
-        if (char) {
-          logDebug(`characterGenerator: proposal for "${name}" — ` + CHARACTER_CONTAINERS.map((k) => `${k}=${(char[k] || []).length}`).join(" "));
-        }
-        return char;
-      } catch (e) {
-        console.error("[Game Manager] character generation failed:", e);
-        return null;
-      }
-    }
-    async function refineCharacterProposal(char, feedback, { name, details, references = [], level = null, kind = "party", useCard = true } = {}) {
-      const s = extension_settings[extensionName];
-      if (!s.enabled || !char) return null;
-      try {
-        const refs = kind === "enemy" && !(references || []).length ? enemyFallbackReferences(name) : references;
-        const blocks = [
-          ...briefBlocks({ name, details, references: refs, level, kind, useCard }),
-          ...await deepContextBlocks(details),
-          ...chatBlocks(),
-          "",
-          "CURRENT PROPOSAL (improve THIS — keep what works, deepen what is shallow):",
-          characterToXml(char),
-          "",
-          "REFINEMENT FEEDBACK:",
-          String(feedback || "(none — deepen the sheet on your own judgment: richer entries, deliberate values, no filler)")
-        ];
-        const refined = await runCharLLM(charRefinePromptHeader(), blocks.join("\n"), name, kind === "enemy" ? "enemyRefine" : "characterRefine");
-        if (refined) logDebug(`characterGenerator: refined proposal for "${name}"`);
-        return refined;
-      } catch (e) {
-        console.error("[Game Manager] character refinement failed:", e);
-        return null;
-      }
-    }
-    var CHAR_RESPONSE_SHAPE_LINES, charPromptHeader, charRefinePromptHeader;
-    var init_characterGenerator = __esm({
-      "core/characterGenerator.js"() {
-        init_context();
-        init_constants();
-        init_debug();
-        init_stateManager();
-        init_progression();
-        init_schemas();
-        init_skillGuidelines();
-        init_toolParser();
-        init_setupWizard();
-        init_connectionService();
-        init_loreContext();
-        init_scenarioBrief();
-        init_cardTemplates();
-        CHAR_RESPONSE_SHAPE_LINES = [
-          '<setup name="<short source/title>">',
-          "<party>",
-          '<char name="..." level="N"> <!-- exactly ONE char; level = progression level (see rules); give only the containers that matter for them -->',
-          '<resource name="Health" value="80" min="0" max="100" description="..."/> <!-- max: plain number, OR a formula with Level / attribute names (e.g. "100+(Level*10)") for stats meant to grow with level; the description of anything that changes on its own states the drift rate (e.g. "rises 1 per scene; a meal resets it") -->',
-          '<attribute name="Strength" value="5" description="..."/>',
-          '<trait name="Clothing" value="Grey wool coat, scuffed boots"/> <!-- free-text detail the story keeps changing: clothing, appearance, mood, current goal -->',
-          '<item name="Rope" qty="1" description="..."/>',
-          '<skill name="Fireball" cost="10 Mana" cooldown="2" description="..."/> <!-- cooldown in messages; 0 or omitted = always ready -->',
-          '<passive name="Tough" ptype="stat" description="..."/> <!-- ptype: special|stat -->',
-          '<status name="Dazed" modifiers="Aim -2" effect="..."/> <!-- TEMPORARY conditions only, removed when they end -->',
-          "</char>",
-          "</party>",
-          "</setup>"
-        ];
-        charPromptHeader = () => [
-          "You are the character engine of a tabletop-style roleplay tracker.",
-          "You receive a character name, optional details, the recent chat and optional REFERENCE characters, and propose a full tracked sheet for that ONE character.",
-          "Respond with ONLY the <setup> XML block (no markdown fences, no prose), with this shape:",
-          shapeLines(CHAR_RESPONSE_SHAPE_LINES),
-          "",
-          "Rules:",
-          "- Exactly ONE <char> inside <party>, named exactly as requested.",
-          "- REFERENCE CHARACTERS, when given, are the template: mirror their stat structure, resource names, ranges and granularity so similar characters stay comparable (an SSM with Ammo 0-36 stays Ammo 0-36), while adapting values, skills and descriptions to THIS character's role and details.",
-          "- Without references, YOU decide which systems the character uses: give containers ONLY when they matter for THEM (a brute: resources+attributes; a mage: skills+passives; a quartermaster: inventory). Empty containers are correct when a system does not apply.",
-          "- Stats, ranges and quantities must be deliberate — reflect the character's role and the scenario's pressure. No filler.",
-          "- Every entry gets a short, IN-WORLD description — a fact about the thing itself, never meta commentary ('tracks', 'resource for', 'important for this character'). Never leave descriptions empty.",
-          "- NO PURPLE PROSE: descriptions are plain and factual — one short sentence, concrete words, no flowery or literary language, no stacked adjectives, no metaphors or atmosphere. Write like a gear tag, not a novel: 'Veteran sergeant, bark commands' — NOT 'a scarred warrior whose weathered gaze carries the weight of a thousand fallen campaigns'.",
-          "- Resources are turn-to-turn meters updated during play (Health, Stamina, Ammo, Sanity, Stress) with sensible custom ranges (Health 0-100, Ammo 0-36 = one revolver loadout). Attributes are milestone stats (Strength, Fortitude, Dexterity, Charisma) without hard caps, changed rarely.",
-          "- CALIBRATE NUMBERS to the world: starting quantities and ranges must imply real scale. Anchor non-obvious scales in the description (e.g. 'a meal costs about 15').",
-          "- DRIFT RATES: anything that changes ON ITS OWN as time passes (Hunger, Fatigue, rations, perishable items, clocks, fuel) MUST state in its description HOW MUCH it decays/increases and on what cadence — per message, scene, day or rest — plus what reverses or resets it ('Hunger rises 1 per scene; a full meal resets it to 0'). Values that only move through play (Health, Ammo, money) get no invented drift.",
-          "- LEVEL: when the prompt states a level, use it; when progression is active WITHOUT a stated level, INFER it from the context (recent chat, details, reference levels) and report it in level (whole number, at least 1). Level 1 is ONLY for genuine beginners (fresh recruits, newly awakened heroes) — never default to it: a veteran, career soldier, established mage or mid-campaign joiner sits clearly higher. Stay at or below the LEVEL CAP given in the progression rules below. Without progression, omit the attribute.",
-          '- SCALING RESOURCES: every character who fights, exerts or casts ALWAYS carries the core resources Health and Stamina, plus Mana when magic or powers fit their role — these anchors stay even when the rest of the sheet is minimal. When progression is active, at most 1-2 of these core resources may use a max formula mixing Level AND attribute names (e.g. "100+(Level*10)", "80+(Endurance*25)") instead of a plain number — everything else stays a plain number. Without progression, never use formulas.',
-          "- Omit tags that do not apply. Never invent entries outside the given shapes.",
-          "",
-          skillGuidelines()
-        ].join("\n");
-        charRefinePromptHeader = () => [
-          "You are the character engine of a tabletop-style roleplay tracker, running a REFINEMENT pass on an earlier character proposal.",
-          "You receive the CURRENT proposal (XML), the character brief, optional references and refinement feedback, and return an IMPROVED proposal.",
-          "Respond with ONLY the <setup> XML block (no markdown fences, no prose), with this shape:",
-          shapeLines(CHAR_RESPONSE_SHAPE_LINES),
-          "",
-          "Rules:",
-          "- DEPTH OVER BREADTH: replace generic/shallow entries with concrete, grounded ones. Every value must be deliberate.",
-          "- Preserve everything the feedback does not ask to change — especially entries the user may have edited by hand.",
-          "- Keep the character's name exactly as proposed.",
-          "- REFERENCE CHARACTERS, when given, remain the template: keep mirroring their stat structure, resource names, ranges and granularity so similar characters stay comparable.",
-          "- Without references, keep the container choice coherent: containers only where they matter for THIS character (a brute: resources+attributes; a mage: skills+passives; a quartermaster: inventory). Empty containers are correct when a system does not apply.",
-          "- Resources are turn-to-turn meters updated during play (Health, Stamina, Ammo, Sanity, Stress) with sensible custom ranges. Attributes are milestone stats (Strength, Fortitude, Dexterity, Charisma) without hard caps, changed rarely.",
-          "- CALIBRATE NUMBERS to the world: quantities and ranges must imply real scale. Anchor non-obvious scales in the description (e.g. 'a meal costs about 15').",
-          '- SCALING RESOURCES: every character who fights, exerts or casts ALWAYS carries the core resources Health and Stamina, plus Mana when magic or powers fit their role — add any of these that are missing. When progression is active, at most 1-2 core resources may keep a max formula mixing Level AND attribute names (e.g. "100+(Level*10)", "80+(Endurance*25)") — everything else stays a plain number. Without progression, never use formulas.',
-          "- Every entry carries a short, IN-WORLD description — a fact about the thing itself, never meta commentary. Fill any that are missing, vague or meta.",
-          "- NO PURPLE PROSE: rewrite any flowery or literary description as a plain, factual one-liner — concrete words only, no stacked adjectives, no metaphors or atmosphere.",
-          "- DRIFT RATES: every resource/item that naturally decays/increases over time (Hunger, rations, perishables, clocks...) carries the rate IN ITS description — how much per message/scene/day/rest and what reverses or resets it. Fill in any that are missing or silent about drift.",
-          "- LEVEL: keep the character's level from the current proposal unless the feedback asks to change it.",
-          "- Omit tags that do not apply. Never invent entries outside the given shapes.",
-          "",
-          skillGuidelines()
-        ].join("\n");
-      }
-    });
     var game_exports = {};
     __export(game_exports, {
       start: () => start
     });
-    function forTurn(messages, generationType) {
-      const tail = messages.at(-1);
-      if (generationType === "normal" && tail && !tail.is_user && !tail.is_system && !tail.content && !tail.mes && !tail.swipe_id && messages.at(-2)?.is_user) {
-        return messages.slice(0, -1);
-      }
-      return messages;
+    function compactBubble(bubble) {
+      const el = bubble.el;
+      const toggle = $('<button type="button" class="gm_peek" aria-expanded="false"></button>');
+      const text = $("<span>").addClass("gm_peek_text");
+      const icon = $("<i>").addClass("fa-solid fa-dice-d20");
+      const more = $("<i>").addClass("fa-solid fa-chevron-up");
+      const dismiss = $('<button type="button" class="gm_peek_close" aria-label="Dismiss result">×</button>');
+      const row = $("<div>").addClass("gm_peek_row").append(toggle.append(icon, text, more), dismiss);
+      const update = () => {
+        const lines = el.find(".gm_status_line");
+        const latest = lines.last().text();
+        const heading = el.find(".gm_dice_status,.gm_status_text").first().text();
+        const title = latest || heading || "Game Manager";
+        text.text((lines.length > 1 ? lines.length + " updates · " : "") + title);
+        icon.toggleClass("fa-dice-d20", !lines.length).toggleClass("fa-bell", !!lines.length);
+      };
+      toggle.on("click", () => {
+        const open = !el.hasClass("gm_peek_open");
+        el.toggleClass("gm_peek_open", open);
+        toggle.attr("aria-expanded", String(open));
+        more.toggleClass("fa-chevron-down", open).toggleClass("fa-chevron-up", !open);
+        if (open) clearTimeout(bubble._closeTimer);
+        else if (el.is(".gm_status_done,.gm_note_only,.gm_dice_resolved")) {
+          clearTimeout(bubble._closeTimer);
+          bubble._closeTimer = setTimeout(() => bubble.close(), 3e3);
+        }
+      });
+      dismiss.on("click", () => {
+        el.addClass("gm_peek_dismissed").removeClass("gm_peek_open");
+        if (el.is(".gm_status_done,.gm_note_only,.gm_dice_resolved")) bubble.close(true);
+      });
+      el.prepend(row);
+      update();
+      return update;
+    }
+    function scheduleBubble(bubble, delay) {
+      clearTimeout(bubble._closeTimer);
+      if (!bubble.el?.hasClass("gm_peek_open")) bubble._closeTimer = setTimeout(() => bubble.close(), delay);
+    }
+    function resultGroup(contents, label) {
+      const group = $("<div>").addClass("gm_result_group");
+      const button2 = $('<button type="button" aria-expanded="false"></button>').addClass("gm_result_label");
+      button2.append($("<i>").addClass("fa-solid fa-dice-d20"), $("<span>").text(label));
+      button2.on("click", (e) => {
+        e.stopPropagation();
+        button2.attr("aria-expanded", String(button2.attr("aria-expanded") !== "true"));
+      });
+      return group.append(button2, $("<div>").addClass("gm_result_rows").append(contents));
+    }
+    function roundSummary(cards) {
+      const groups = cards?.groups || [];
+      const first = groups[0];
+      const label = [first?.who, first?.result].filter(Boolean).join(" · ") || "Round results";
+      return groups.length > 1 ? label + " · +" + (groups.length - 1) + " more" : label;
     }
     init_context();
-    var object = (v) => !!v && typeof v === "object" && !Array.isArray(v);
-    function safeField(key3, value) {
-      if (["__proto__", "constructor", "prototype", "avatarFile"].includes(key3)) return void 0;
-      return value;
-    }
-    function encodeCampaign(manager) {
-      return JSON.stringify({
-        format: "lumiverse-game-manager",
-        version: 1,
-        game_manager: { data: manager.data, features: manager.features }
-      }, safeField, 2);
-    }
-    function decodeCampaign(text) {
-      const input2 = text.trimStart();
-      let doc;
-      try {
-        doc = JSON.parse(input2, safeField);
-      } catch {
-        doc = JSON.parse(input2.split("\n", 1)[0], safeField);
-      }
-      if (doc?.format === "lumiverse-game-manager" && doc.version !== 1)
-        throw new Error("Unsupported Game Manager save version.");
-      const game = doc?.chat_metadata?.game_manager ?? doc?.game_manager ?? doc;
-      const data = game?.data;
-      if (!object(data) || !Array.isArray(data.characters))
-        throw new Error("No game_manager.data found. Choose a Game Manager save or a SillyTavern JSONL chat with Game Manager metadata.");
-      for (const key3 of ["characters", "enemies", "roster", "enemyArchive", "sharedResources", "custom", "warnings", "threads"]) {
-        if (data[key3] == null) continue;
-        if (!Array.isArray(data[key3]) || !data[key3].every((item) => object(item) && (item.name == null || typeof item.name === "string")))
-          throw new Error("Invalid campaign section — " + key3);
-      }
-      const sheets = [
-        ...data.characters,
-        ...data.enemies || [],
-        ...data.enemyArchive || [],
-        ...(data.roster || []).map((r) => r.sheet).filter(Boolean)
-      ];
-      for (const c of sheets) {
-        if (!object(c)) throw new Error("Invalid character sheet.");
-        for (const k of ["skills", "attributes", "resources", "passives", "traits", "inventory", "statuses", "aliases"]) {
-          if (c[k] == null) continue;
-          if (!Array.isArray(c[k]) || !c[k].every(k === "aliases" ? (v) => typeof v === "string" : object))
-            throw new Error("Invalid character field — " + k);
-        }
-      }
-      return { data, features: object(game.features) ? game.features : void 0 };
-    }
-    init_confirmModal();
-    init_debug();
-    function bindSaves(host2) {
+    var input = () => document.querySelector('textarea[name="chat-message"]');
+    var composerAnchor = () => document.querySelector('[data-spindle-mount="chat_composer_above"]')?.parentElement || input();
+    function currentComposer() {
       const ctx = getContext();
-      $("#gm_backup").on("click", () => {
-        const json = encodeCampaign(ctx.chatMetadata.game_manager);
-        const a = document.createElement("a");
-        a.download = "game-manager-" + host2.chatId + ".json";
-        a.href = URL.createObjectURL(new Blob([json], { type: "application/json" }));
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 3e4);
+      if (!ctx?.alive()) return {};
+      const state = ctx.composer?.getState();
+      if (state?.mounted && state.chatId === ctx.chatId) return { api: ctx.composer, text: state.text };
+      if (!ctx.composer && input()) return { element: input(), text: input().value };
+      return {};
+    }
+    function changeDraft(edit) {
+      const { api, element, text } = currentComposer();
+      if (!api && !element) return;
+      const next = edit(text || "");
+      if (next == null || next === text) return;
+      if (api) {
+        api.setText(next);
+        api.focus();
+        return;
+      }
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(element, next);
+      element.dispatchEvent(new Event("input", { bubbles: true }));
+      element.setSelectionRange(next.length, next.length);
+      element.focus();
+    }
+    var StatusBubble = class {
+      constructor() {
+        this._compact = null;
+        this.el = null;
+        this.head = null;
+        this.icon = null;
+        this.status = null;
+        this.lines = null;
+        this._closeTimer = null;
+        this._isNotification = false;
+      }
+      // Hugs the top edge of the send form, centered (same anchor as the dice bubble).
+      _position() {
+        this._compact?.();
+        if (!this.el) return;
+        const sf = composerAnchor();
+        if (!sf) return;
+        const rect = sf.getBoundingClientRect();
+        const width = this.el.outerWidth() || 280;
+        const left = Math.min(
+          Math.max(rect.left + rect.width / 2 - width / 2, 12),
+          Math.max(window.innerWidth - width - 12, 12)
+        );
+        this.el.css({
+          left: left + "px",
+          bottom: window.innerHeight - rect.top + 12 + "px",
+          top: "auto",
+          right: "auto"
+        });
+      }
+      // `withHead` = false builds a headerless bubble (notifications): just the
+      // result lines, no spinner/check icon and no status text row.
+      _build(text, withHead = true) {
+        this.close(true);
+        clearTimeout(this._closeTimer);
+        this._isNotification = false;
+        this.el = $("<div>").attr("id", "gm_status_bubble").appendTo("#gm_host");
+        if (withHead) {
+          this.head = $("<div>").addClass("gm_status_head");
+          this.icon = $("<i>").addClass("fa-solid fa-compass gm_status_spin");
+          this.status = $("<span>").addClass("gm_status_text").text(text || "");
+          this.head.append(this.icon, this.status);
+          this.el.append(this.head);
+        }
+        this.lines = $("<div>").addClass("gm_status_lines");
+        this.el.append(this.lines);
+        this._compact = compactBubble(this);
+        this._position();
+        return this;
+      }
+      // Shows (or updates) the bubble with a spinner — the pipeline is working.
+      show(text) {
+        if (!this.el || this._isNotification || this.el.hasClass("gm_status_done")) this._build(text);
+        else this.status.text(text || "");
+        this._isNotification = false;
+        this.icon.attr("class", "fa-solid fa-compass gm_status_spin");
+        this.el.removeClass("gm_status_done");
+        this._position();
+        return this;
+      }
+      // Updates the stage text while keeping accumulated result lines.
+      update(text) {
+        if (!this.el || this._isNotification) return this.show(text);
+        this.status.text(text || "");
+        this._position();
+        return this;
+      }
+      // Appends a permanent result line (e.g. "Dinheiro: -6 → 94 · ...").
+      // `html` accepts pre-escaped markup (notification highlights).
+      result(text, html = false) {
+        if (!this.el) this.show("");
+        if (!text) return this;
+        this.lines.append(this._line(text, html));
+        this._position();
+        return this;
+      }
+      // Builds one result line — plain text by default, HTML when the caller
+      // already escaped every dynamic value (notifications.js highlight spans).
+      _line(text, html) {
+        const line2 = $("<div>").addClass("gm_status_line");
+        if (html) line2.html(String(text));
+        else line2.text(String(text));
+        return line2;
+      }
+      // Pipeline finished — swap the spinner for a check and fade out.
+      done(text) {
+        if (!this.el || this._isNotification) {
+          if (text) this.show(text);
+          else return this;
+        }
+        if (text) this.status.text(text);
+        this.icon.attr("class", "fa-solid fa-circle-check gm_status_check");
+        this.el.addClass("gm_status_done");
+        clearTimeout(this._closeTimer);
+        scheduleBubble(this, 2600);
+        this._position();
+        return this;
+      }
+      // Standalone notification (notifications feature): shows a line in the
+      // bubble WITHOUT a pipeline running. When the pipeline bubble is already
+      // up, the line simply joins its results; otherwise a lightweight bubble
+      // with a check icon is created and auto-closes after `timeout` ms.
+      notify(text, timeout = 4e3, html = false) {
+        if (!text) return this;
+        if (this.el && !this._isNotification) {
+          return this.result(text, html);
+        }
+        if (!this.el) {
+          this._build("", false);
+          this._isNotification = true;
+          this.el.addClass("gm_note_only");
+        }
+        this.lines.append(this._line(text, html));
+        this._position();
+        clearTimeout(this._closeTimer);
+        scheduleBubble(this, timeout);
+        return this;
+      }
+      close(instant = false) {
+        clearTimeout(this._closeTimer);
+        const wasNotification = this._isNotification;
+        this._isNotification = false;
+        if (!this.el) return;
+        const el = this.el;
+        this._compact = null;
+        this.el = null;
+        this.head = null;
+        this.icon = null;
+        this.status = null;
+        this.lines = null;
+        if (instant) {
+          el.remove();
+        } else {
+          el.addClass(wasNotification ? "gm_note_fadeout" : "gm_dice_fadeout");
+          setTimeout(() => el.remove(), wasNotification ? 700 : 400);
+        }
+      }
+    };
+    var statusBubble = new StatusBubble();
+    init_context();
+    init_constants();
+    init_debug();
+    init_toolParser();
+    init_context();
+    var restorers = /* @__PURE__ */ new Set();
+    var mounts = /* @__PURE__ */ new Map();
+    var observer;
+    var timer;
+    function registerAttachmentRestorer(fn) {
+      restorers.add(fn);
+    }
+    function wrapper(index) {
+      const { chat, dom } = getContext();
+      const msg = chat[index];
+      if (!msg) return;
+      const current = mounts.get(msg.id);
+      if (current?.isConnected) {
+        current.setAttribute("mesid", index);
+        return current;
+      }
+      const target = dom.findMessageElement(msg.id);
+      if (!target) return;
+      if (current) dom.uninject(current);
+      const root = dom.inject(target, '<div class="gm_anchor"></div><div class="gm_cards"></div>', "beforeend");
+      root.classList.add("gm_message");
+      root.setAttribute("mesid", index);
+      mounts.set(msg.id, root);
+      return root;
+    }
+    function onMessageRendered(index, callback) {
+      const parent = wrapper(index);
+      if (parent) callback(parent);
+    }
+    function restore() {
+      const { chat, dom } = getContext();
+      const indices = new Map(chat.map((m, i) => [m.id, i]));
+      for (const [id, root] of mounts) {
+        if (!indices.has(id)) {
+          dom.uninject(root);
+          mounts.delete(id);
+        }
+      }
+      for (const { messageId } of dom.listMessageElements()) {
+        const i = indices.get(messageId);
+        const msg = chat[i];
+        if (!msg || !mounts.has(messageId) && !Object.keys(msg).some((k) => k.startsWith("gm_"))) continue;
+        const root = wrapper(i);
+        if (root) {
+          root.classList.toggle("gm_latest", i === chat.length - 1);
+          for (const fn of restorers) fn(root, msg);
+        }
+      }
+    }
+    function initAttachmentRestore() {
+      observer = new MutationObserver(() => {
+        if (!timer) timer = setTimeout(() => {
+          timer = null;
+          restore();
+        }, 180);
       });
-      $("#gm_import_save").on("click", () => $("#gm_save_file")[0].click());
-      $("#gm_save_file").on("change", async function() {
-        const file = this.files?.[0];
-        this.value = "";
-        if (!file) return;
-        try {
-          const manager = decodeCampaign(await file.text());
-          if (!host2.alive()) return;
-          const count2 = manager.data.characters.length;
-          const ok = await confirmAction({
-            title: "Replace this chat’s game?",
-            message: file.name + " contains " + count2 + " party member" + (count2 === 1 ? "" : "s") + ". Import replaces the campaign, its rollback history and game annotations. Your conversation stays intact. Export a backup first if needed.",
-            confirmLabel: " Import game"
+      observer.observe(document.body, { subtree: true, childList: true });
+      restore();
+    }
+    function cleanupAttachments() {
+      observer?.disconnect();
+      clearTimeout(timer);
+      for (const el of mounts.values()) getContext().dom.uninject(el);
+      mounts.clear();
+    }
+    var DICE_FACES = ["fa-dice-one", "fa-dice-two", "fa-dice-three", "fa-dice-four", "fa-dice-five", "fa-dice-six"];
+    var rollAttachment = () => !!extension_settings[extensionName]?.roll_attachment;
+    var DiceBubble = class {
+      constructor() {
+        this._compact = null;
+        this.el = null;
+        this.tierEls = /* @__PURE__ */ new Map();
+        this._faceTimer = null;
+        this._sweepTimer = null;
+        this._closeTimer = null;
+        this._faceIndex = 0;
+      }
+      // Centers the bubble horizontally over the chat input bar, hugging its top edge.
+      _position() {
+        this._compact?.();
+        const sf = composerAnchor();
+        if (!sf) return;
+        const rect = sf.getBoundingClientRect();
+        const width = this.el.outerWidth() || 280;
+        const left = Math.min(
+          Math.max(rect.left + rect.width / 2 - width / 2, 12),
+          Math.max(window.innerWidth - width - 12, 12)
+        );
+        this.el.css({
+          left: left + "px",
+          bottom: window.innerHeight - rect.top + 12 + "px",
+          top: "auto",
+          right: "auto"
+        });
+      }
+      _startDiceCycle() {
+        this._faceIndex = 0;
+        clearInterval(this._faceTimer);
+        this._faceTimer = setInterval(() => {
+          this._faceIndex = (this._faceIndex + 1) % DICE_FACES.length;
+          this.icon.removeClass(DICE_FACES.join(" ")).addClass(DICE_FACES[this._faceIndex]);
+        }, 130);
+      }
+      // Slot-machine sweep (same feel as the combat bubble's group roll): a
+      // highlight cycles the tier rows until resolve() lands on the winner.
+      // Started at roll time (startRoll from the dice roller), not while tiers
+      // stream in; the name list is re-read every tick so tiers that streamed
+      // in late are swept too. Idempotent while running.
+      startRoll() {
+        if (!this.el || !this.tierEls.size || this._sweepTimer) return;
+        let i = 0;
+        this._sweepTimer = setInterval(() => {
+          const names = [...this.tierEls.keys()];
+          if (!names.length) return;
+          for (const [name, info] of this.tierEls) {
+            info.row.toggleClass("gm_dice_tier_rolling", name === names[i % names.length]);
+          }
+          i++;
+        }, 130);
+      }
+      stopRoll() {
+        clearInterval(this._sweepTimer);
+        this._sweepTimer = null;
+        for (const info of this.tierEls.values()) info.row.removeClass("gm_dice_tier_rolling");
+      }
+      _stopDiceCycle() {
+        clearInterval(this._faceTimer);
+        this._faceTimer = null;
+        this.icon.removeClass(DICE_FACES.join(" ")).removeClass("gm_dice_rolling").addClass(DICE_FACES[Math.floor(Math.random() * DICE_FACES.length)]);
+      }
+      _build(statusText) {
+        this.close(true);
+        this.el = $("<div>").attr("id", "gm_dice_bubble").appendTo("#gm_host");
+        this.head = $("<div>").addClass("gm_dice_head");
+        this.icon = $("<i>").addClass("fa-solid gm_dice_rolling").addClass(DICE_FACES[0]);
+        this.status = $("<span>").addClass("gm_dice_status").text(statusText || "");
+        this.status.append($("<span>").addClass("gm_dice_shimmer"));
+        this.head.append(this.icon, this.status);
+        this.tiers = $("<div>").addClass("gm_dice_tiers");
+        this.el.append(this.head, this.tiers);
+        this._compact = compactBubble(this);
+        this._startDiceCycle();
+        this._position();
+        return this;
+      }
+      show(statusText) {
+        this._build(statusText);
+        return this;
+      }
+      addTier(tier) {
+        if (!this.el || this.tierEls.has(tier.name)) return;
+        const pct = Math.max(0, Math.min(100, Math.round(Number(tier.chance) || 0)));
+        const row = $("<div>").addClass("gm_dice_tier");
+        const bar = $("<div>").addClass("gm_dice_tier_bar").css("width", "0%");
+        row.append(
+          $("<div>").addClass("gm_dice_tier_bar_wrap").append(bar),
+          $("<span>").addClass("gm_dice_tier_name").text(tier.name),
+          $("<span>").addClass("gm_dice_tier_chance").text(`${pct}%`)
+        );
+        this.tiers.append(row);
+        this.tierEls.set(tier.name, { row, bar, pct });
+        requestAnimationFrame(() => bar.css("width", pct + "%"));
+        this._position();
+      }
+      // Highlights the winning tier with a pop, shows the outcome, and closes.
+      resolve(winner) {
+        if (!this.el) return;
+        this.stopRoll();
+        this._stopDiceCycle();
+        this.icon.addClass("gm_dice_win_pop");
+        for (const [name, info] of this.tierEls) {
+          const isWinner = name === winner.name;
+          info.row.toggleClass("gm_dice_tier_win", isWinner);
+          if (isWinner) info.bar.addClass("gm_dice_tier_bar_win");
+        }
+        this.status.find(".gm_dice_shimmer").remove();
+        this.status.text(`${winner.name} — ${winner.outcome}`);
+        this.el.addClass("gm_dice_resolved");
+        this._compact?.();
+        this._scheduleClose(4200);
+      }
+      resolveNoRoll() {
+        if (!this.el) return;
+        this.stopRoll();
+        this._stopDiceCycle();
+        this.status.find(".gm_dice_shimmer").remove();
+        this.status.text("No roll needed.");
+        this.el.addClass("gm_dice_resolved");
+        this._compact?.();
+        this._scheduleClose(1500);
+      }
+      _scheduleClose(ms) {
+        clearTimeout(this._closeTimer);
+        scheduleBubble(this, ms);
+      }
+      close(instant = false) {
+        clearTimeout(this._closeTimer);
+        clearInterval(this._faceTimer);
+        this._faceTimer = null;
+        clearInterval(this._sweepTimer);
+        this._sweepTimer = null;
+        if (!this.el) return;
+        const el = this.el;
+        this._compact = null;
+        this.el = null;
+        this.tierEls.clear();
+        if (instant) {
+          el.remove();
+        } else {
+          el.addClass("gm_dice_fadeout");
+          setTimeout(() => el.remove(), 400);
+        }
+      }
+    };
+    function appendResultChip(mesEl, { icon = "fa-dice-d6", title, tier, outcome }) {
+      const chip = $("<div>").append(
+        $("<i>").addClass("fa-solid mes_file_icon"),
+        $("<strong>").addClass("mes_file_name"),
+        $("<span>").addClass("mes_file_size")
+      );
+      chip.addClass("gm_roll_file");
+      chip.addClass(/failure/i.test(tier) ? "gm_tier_bad" : /success/i.test(tier) ? "gm_tier_good" : "");
+      chip.find(".mes_file_icon").removeClass("fa-file-alt").addClass(icon);
+      chip.find(".mes_file_name").text(decodeEntities(title)).attr("title", title);
+      chip.find(".mes_file_size").text(tier).attr("title", tier);
+      chip.find(".mes_file_open, .mes_file_delete").remove();
+      chip.append($("<div>").addClass("gm_roll_file_outcome").text(decodeEntities(outcome)));
+      chip.attr({ role: "button", tabindex: 0, "aria-expanded": "false" });
+      chip.on("click keydown", (e) => {
+        if (e.type === "keydown" && !["Enter", " "].includes(e.key)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        chip.toggleClass("gm_roll_open").attr("aria-expanded", String(chip.hasClass("gm_roll_open")));
+      });
+      const wrap = mesEl.querySelector(".gm_cards");
+      if (wrap) {
+        const rows = wrap.querySelector(".gm_result_rows");
+        if (rows) {
+          $(rows).append(chip);
+          $(wrap).find(".gm_result_label span").text(rows.children.length + " rolls");
+        } else {
+          $(wrap).append(chip);
+          const chips = $(wrap).children(".gm_roll_file");
+          if (chips.length > 1) $(wrap).append(resultGroup(chips, chips.length + " rolls"));
+        }
+      } else $(mesEl.querySelector(".gm_anchor")).after(chip);
+      logDebug("roll attachment: chip appended", { title, tier, wrapper: !!wrap });
+      return true;
+    }
+    function attachRollToMessage(mesId, title, winner) {
+      if (!rollAttachment()) return;
+      const pct = Math.max(0, Math.min(100, Math.round(Number(winner.chance) || 0)));
+      onMessageRendered(mesId, (mesEl) => {
+        if (mesEl.querySelector(".gm_roll_file")) return;
+        appendResultChip(mesEl, {
+          icon: "fa-dice-d6",
+          title,
+          tier: `${winner.name} (${pct}%)`,
+          outcome: winner.outcome
+        });
+      });
+    }
+    var diceBubble = new DiceBubble();
+    registerAttachmentRestorer((mesEl, msg) => {
+      if (!msg?.is_user) return;
+      const stored = msg?.gm_roll;
+      if (!rollAttachment() || !stored?.title || !stored?.tier?.name) return;
+      if (mesEl.querySelector(".gm_roll_file")) return;
+      const pct = Math.max(0, Math.min(100, Math.round(Number(stored.tier.chance) || 0)));
+      appendResultChip(mesEl, {
+        icon: "fa-dice-d6",
+        title: stored.title,
+        tier: `${stored.tier.name} (${pct}%)`,
+        outcome: stored.tier.outcome
+      });
+    });
+    init_context();
+    init_constants();
+    function roundEffectsEl(effects2) {
+      const box2 = $("<div>").addClass("gm_rc_fx");
+      for (const e of effects2 || []) {
+        const row = $("<div>").addClass("gm_rc_fx_row");
+        row.append($("<span>").addClass("gm_rc_fx_who").text(e.who));
+        for (const it of e.items || []) {
+          const chip = $("<span>").addClass(`gm_rc_chip gm_rc_${it.tone || "info"}`).text(it.text);
+          if (it.hint) chip.attr("title", it.hint);
+          row.append(chip);
+        }
+        box2.append(row);
+      }
+      return box2;
+    }
+    function roundTagsEl(tags) {
+      const box2 = $("<div>").addClass("gm_rc_tags");
+      for (const t of tags || []) box2.append($("<span>").addClass("gm_rc_tag").text(t));
+      return box2;
+    }
+    function roundRollEl(card, icon) {
+      if (!card.roll && !card.math) return $();
+      const line2 = $("<div>").addClass("gm_rc_roll");
+      line2.append($("<i>").addClass(`fa-solid ${icon || "fa-dice"}`), $("<span>").text(card.roll ? capitalize(card.roll) : card.math));
+      if (card.math && card.roll) line2.attr("title", `Dice math: ${card.math}`);
+      return line2;
+    }
+    function capitalize(s) {
+      const t = String(s || "");
+      return t ? t[0].toUpperCase() + t.slice(1) : t;
+    }
+    function roundCardEl(card, { icon = "" } = {}) {
+      const el = $("<div>").addClass(`gm_rc gm_rc_tone_${card.tone || "none"}`);
+      const head = $("<div>").addClass("gm_rc_head");
+      const badge = $("<span>").addClass("gm_rc_badge").text(card.result || "—");
+      if (card.meaning) badge.attr("title", card.meaning);
+      const who = $("<span>").addClass("gm_rc_who").append($("<b>").text(card.who));
+      if (card.target) who.append($("<span>").addClass("gm_rc_arrow").text(" → "), $("<b>").text(card.target));
+      head.append(badge, who);
+      el.append(head);
+      if (card.move) {
+        const move = $("<div>").addClass("gm_rc_move").text(card.move);
+        if (card.against) move.append($("<span>").addClass("gm_rc_against").text(` (${card.target || "they"} used ${card.against})`));
+        if (card.moveHint) move.attr("title", card.moveHint);
+        el.append(move);
+      }
+      if (card.meaning && card.tone === "mixed") el.append($("<div>").addClass("gm_rc_meaning").text(card.meaning));
+      if (card.story) el.append($("<div>").addClass("gm_rc_story").text(card.story));
+      el.append(roundRollEl(card, icon));
+      if ((card.effects || []).length) el.append(roundEffectsEl(card.effects));
+      if ((card.tags || []).length) el.append(roundTagsEl(card.tags));
+      return el;
+    }
+    function roundCardsEl(model, { icon = "", title = "" } = {}) {
+      const box2 = $("<div>").addClass("gm_rc_round");
+      if (title) box2.append($("<div>").addClass("gm_rc_title").text(title));
+      if ((model?.order || []).length > 1) {
+        const order = $("<div>").addClass("gm_rc_order").append($("<span>").addClass("gm_rc_order_label").text("Turn order"));
+        model.order.forEach((name, i) => {
+          if (i) order.append($("<span>").addClass("gm_rc_arrow").text("→"));
+          order.append($("<span>").addClass("gm_rc_pill").text(name));
+        });
+        box2.append(order);
+      }
+      for (const c of model?.groups || []) box2.append(roundCardEl(c, { icon }));
+      for (const ev of model?.events || []) box2.append($("<div>").addClass("gm_rc_event").text(ev));
+      if ((model?.notes || []).length) {
+        const more = $("<details>").addClass("gm_rc_notes").append($("<summary>").text("Round rules"));
+        for (const n of model.notes) more.append($("<div>").text(n));
+        box2.append(more);
+      }
+      return box2;
+    }
+    var DICE_FACES2 = ["fa-dice-one", "fa-dice-two", "fa-dice-three", "fa-dice-four", "fa-dice-five", "fa-dice-six"];
+    var richUI = () => !!extension_settings[extensionName]?.combat_rich_clash_ui;
+    var CombatBubble = class {
+      constructor() {
+        this._compact = null;
+        this.el = null;
+        this.groupsEl = null;
+        this._groupEls = [];
+        this._faceTimer = null;
+        this._faceIndex = 0;
+        this._rollTimers = /* @__PURE__ */ new Map();
+        this._closeTimer = null;
+        this._actionCount = 0;
+      }
+      // Head icon cycles dice faces while the pipeline is rolling (same feel
+      // as the dice bubble).
+      _startDiceCycle() {
+        this._faceIndex = 0;
+        clearInterval(this._faceTimer);
+        this._faceTimer = setInterval(() => {
+          this._faceIndex = (this._faceIndex + 1) % DICE_FACES2.length;
+          this.icon.removeClass(DICE_FACES2.join(" ")).addClass(DICE_FACES2[this._faceIndex]);
+        }, 130);
+      }
+      // Keeps the bubble pinned to the newest content as it streams in.
+      _scrollBottom() {
+        if (this.el) this.el.scrollTop(this.el[0].scrollHeight);
+      }
+      // Centers the bubble horizontally over the chat input bar, hugging its top edge.
+      _position() {
+        this._compact?.();
+        const sf = composerAnchor();
+        if (!sf) return;
+        const rect = sf.getBoundingClientRect();
+        const width = this.el.outerWidth() || 340;
+        const left = Math.min(
+          Math.max(rect.left + rect.width / 2 - width / 2, 12),
+          Math.max(window.innerWidth - width - 12, 12)
+        );
+        this.el.css({
+          left: left + "px",
+          bottom: window.innerHeight - rect.top + 12 + "px",
+          top: "auto",
+          right: "auto"
+        });
+        this._scrollBottom();
+      }
+      _build(statusText) {
+        this.close(true);
+        this.el = $("<div>").attr("id", "gm_combat_bubble").appendTo("#gm_host");
+        this.head = $("<div>").addClass("gm_dice_head");
+        this.icon = $("<i>").addClass("fa-solid fa-hand-fist gm_dice_rolling");
+        this.status = $("<span>").addClass("gm_dice_status").text(statusText || "");
+        this.status.append($("<span>").addClass("gm_dice_shimmer"));
+        this.head.append(this.icon, this.status);
+        this.actionsEl = $("<div>").addClass("gm_combat_actions");
+        this.partyCol = $("<div>").addClass("gm_combat_actions_col gm_combat_actions_party");
+        this.actionsEl.append(this.partyCol);
+        this.groupsEl = $("<div>").addClass("gm_combat_groups");
+        this.el.append(this.head, this.actionsEl, this.groupsEl);
+        this._compact = compactBubble(this);
+        this._groupEls = [];
+        this._actionCount = 0;
+        this.enemyCol = null;
+        if (richUI()) this.el.addClass("gm_rich");
+        this._position();
+        return this;
+      }
+      show(statusText) {
+        this._build(statusText);
+        return this;
+      }
+      // Updates the stage text while keeping the rendered groups.
+      update(statusText) {
+        if (!this.el) return this.show(statusText);
+        this.status.contents().first().replaceWith(statusText || "");
+        return this;
+      }
+      // Staged reveal, phase 1: the party's action cards stream in one by one
+      // (staggered slide-in) the moment the ALLY AI pass finishes — no waiting
+      // for the clash resolver.
+      showActions(partyActions) {
+        if (!this.el) return;
+        this.partyCol.empty();
+        this._actionCount = 0;
+        this._addActions(partyActions || [], "party");
+      }
+      // Phase 2: enemy cards push in after the ENEMY AI finishes — a second
+      // column whose flex-grow animates 0 -> 1, visibly SHOVING the party
+      // cards aside. Nothing is removed.
+      addEnemyActions(enemyActions) {
+        if (!this.el || !enemyActions?.length) return;
+        if (!this.enemyCol) {
+          this.enemyCol = $("<div>").addClass("gm_combat_actions_col gm_combat_actions_enemy");
+          this.enemyCol.css("flex-grow", 1e-3);
+          if (richUI()) this.actionsEl.append($("<div>").addClass("gm_combat_vs").text("VS"));
+          this.actionsEl.append(this.enemyCol);
+          requestAnimationFrame(() => this.enemyCol.css("flex-grow", 1));
+        }
+        this._addActions(enemyActions, "enemy");
+      }
+      _addActions(actions, who) {
+        const col = who === "enemy" ? this.enemyCol : this.partyCol;
+        for (const a of actions) {
+          const card = $("<div>").addClass(`gm_combat_action_card gm_combat_action_card_${who}`);
+          const head = $("<div>").addClass("gm_combat_card_head");
+          if (richUI()) head.append($("<span>").addClass("gm_combat_role").text(who === "enemy" ? "Enemy" : "Party"));
+          head.append(
+            $("<span>").addClass("gm_combat_actor").text(a.actor),
+            $("<span>").addClass("gm_combat_speed").text(`SPD ${a.speed}`)
+          );
+          card.append(head, $("<div>").addClass("gm_combat_action").text(a.action || ""));
+          card.css("animation-delay", `${(this._actionCount++ * 0.18).toFixed(2)}s`);
+          col.append(card);
+        }
+        if (actions.length) this._position();
+        this._scrollBottom();
+      }
+      // Renders/refreshes the group cards from a (possibly partial) streamed
+      // group list. The action strip above already shows who does what, so a
+      // group card is just its face-off title + chance tiers tweening in.
+      syncGroups(groups) {
+        if (!this.el || !Array.isArray(groups)) return;
+        for (let i = 0; i < groups.length; i++) {
+          const g = groups[i];
+          const sig = `${g.title}|${g.tiers.map((t) => Math.round(Number(t.chance) || 0)).join(",")}`;
+          let entry = this._groupEls[i];
+          if (!entry) {
+            const card = $("<div>").addClass("gm_combat_group");
+            const title = $("<div>").addClass("gm_combat_group_title");
+            const tiers = $("<div>").addClass("gm_dice_tiers");
+            card.append(title, tiers);
+            this.groupsEl.append(card);
+            entry = { card, title, tiers, tierEls: /* @__PURE__ */ new Map(), titleText: "", sig: "" };
+            this._groupEls[i] = entry;
+          }
+          if (entry.titleText !== g.title) {
+            entry.titleText = g.title;
+            fillTitle(entry.title, g.title);
+          }
+          if (entry.sig === sig) continue;
+          entry.sig = sig;
+          this.stopGroupRoll(i);
+          for (const tier of g.tiers) {
+            const pct = Math.max(0, Math.min(100, Math.round(Number(tier.chance) || 0)));
+            const known = entry.tierEls.get(tier.name);
+            if (known) {
+              if (known.pct !== pct) {
+                known.pct = pct;
+                known.bar.css("width", pct + "%");
+                known.row.find(".gm_dice_tier_chance").text(`${pct}%`);
+              }
+              continue;
+            }
+            const row = $("<div>").addClass("gm_dice_tier gm_tier_in");
+            const bar = $("<div>").addClass("gm_dice_tier_bar").css("width", "0%");
+            row.append(
+              $("<div>").addClass("gm_dice_tier_bar_wrap").append(bar),
+              $("<span>").addClass("gm_dice_tier_name").text(tier.name),
+              $("<span>").addClass("gm_dice_tier_chance").text(`${pct}%`)
+            );
+            entry.tiers.append(row);
+            entry.tierEls.set(tier.name, { row, bar, pct });
+            requestAnimationFrame(() => bar.css("width", pct + "%"));
+          }
+        }
+        this._position();
+      }
+      // Round-level notes (initiative order...) as one line above the groups.
+      setNotes(notes) {
+        if (!this.el) return;
+        this.el.find(".gm_combat_notes").remove();
+        if (!Array.isArray(notes) || !notes.length) return;
+        this.groupsEl.before($("<div>").addClass("gm_combat_notes").text(notes.join(" · ")));
+        this._position();
+      }
+      // The group's roll line under its tiers: the dice module's icon + a
+      // number spinning through the die's faces while it rolls.
+      _rollLine(entry, icon) {
+        if (!entry.rollLine) {
+          entry.rollIcon = $("<i>").addClass("fa-solid gm_combat_roll_icon");
+          entry.rollFace = $("<span>").addClass("gm_combat_roll_face");
+          entry.rollText = $("<span>").addClass("gm_combat_roll_text");
+          entry.rollLine = $("<div>").addClass("gm_combat_roll").append(entry.rollIcon, entry.rollFace, entry.rollText);
+          entry.fxEl = $("<div>").addClass("gm_combat_fx");
+          entry.card.append(entry.rollLine, entry.fxEl);
+        }
+        entry.rollIcon.attr("class", `fa-solid gm_combat_roll_icon ${icon || "fa-dice"}`);
+        return entry.rollLine;
+      }
+      // Slot-machine phase for one group: a highlight sweeps the tier rows
+      // until resolveGroup lands on the winner. `die.sides` (20 for d20) also
+      // spins a face number on the roll line.
+      startGroupRoll(index, die = null) {
+        const entry = this._groupEls[index];
+        if (!entry || !entry.tierEls.size) return;
+        this.stopGroupRoll(index);
+        if (!this._faceTimer) this._startDiceCycle();
+        const sides = Math.trunc(Number(die?.sides) || 0);
+        if (sides > 1) {
+          this._rollLine(entry, die.icon);
+          entry.rollLine.addClass("gm_combat_roll_spinning");
+          entry.rollText.text("");
+        }
+        const names = [...entry.tierEls.keys()];
+        let i = 0;
+        const timer3 = setInterval(() => {
+          for (const [name, info] of entry.tierEls) {
+            info.row.toggleClass("gm_dice_tier_rolling", name === names[i % names.length]);
+          }
+          if (sides > 1) entry.rollFace.text(String(1 + Math.floor(Math.random() * sides)));
+          i++;
+        }, 130);
+        this._rollTimers.set(index, timer3);
+      }
+      stopGroupRoll(index) {
+        const timer3 = this._rollTimers.get(index);
+        if (!timer3) return;
+        clearInterval(timer3);
+        this._rollTimers.delete(index);
+        const entry = this._groupEls[index];
+        if (entry) {
+          for (const info of entry.tierEls.values()) info.row.removeClass("gm_dice_tier_rolling");
+        }
+      }
+      // Stops the sweep and highlights the winning tier of one group with a pop.
+      // winner: { name, face?, detail?, effects?, icon?, card? } — detail is the
+      // dice module's roll ("d20 14 +5 = 19 vs DC 15"), effects the committed
+      // numbers ("Goblin A Health -9"). With a round card (ledger.roundCards)
+      // the roll reads in words and the effects are grouped per character.
+      resolveGroup(index, winner) {
+        if (winner?.card) return this._resolveCard(index, winner);
+        this.stopGroupRoll(index);
+        const entry = this._groupEls[index];
+        if (!entry) return;
+        for (const [name, info] of entry.tierEls) {
+          const isWinner = name === winner.name;
+          info.row.toggleClass("gm_dice_tier_win", isWinner);
+          if (isWinner) info.bar.addClass("gm_dice_tier_bar_win");
+        }
+        if (winner.detail || entry.rollLine) {
+          this._rollLine(entry, winner.icon);
+          entry.rollLine.removeClass("gm_combat_roll_spinning");
+          entry.rollFace.text(Number.isFinite(winner.face) ? String(winner.face) : "").toggle(Number.isFinite(winner.face));
+          entry.rollText.text(winner.detail || "");
+          entry.fxEl.empty();
+          for (const fx of winner.effects || []) entry.fxEl.append($("<span>").addClass("gm_combat_fx_chip").text(fx));
+        }
+        entry.card.addClass("gm_combat_group_resolved");
+        this._position();
+      }
+      _resolveCard(index, { name, face, icon, card }) {
+        this.stopGroupRoll(index);
+        const entry = this._groupEls[index];
+        if (!entry) return;
+        for (const [tier, info] of entry.tierEls) {
+          const isWinner = tier === name;
+          info.row.toggleClass("gm_dice_tier_win", isWinner);
+          if (isWinner) info.bar.addClass("gm_dice_tier_bar_win");
+        }
+        this._rollLine(entry, icon);
+        entry.rollLine.removeClass("gm_combat_roll_spinning");
+        entry.rollFace.text(Number.isFinite(face) ? String(face) : "").toggle(Number.isFinite(face));
+        const words = card.roll ? card.roll[0].toUpperCase() + card.roll.slice(1) : card.math || "";
+        entry.rollText.text(words).attr("title", card.math && card.roll ? `Dice math: ${card.math}` : "");
+        entry.fxEl.empty();
+        if (card.story) entry.fxEl.append($("<div>").addClass("gm_rc_story").text(card.story));
+        if ((card.effects || []).length) entry.fxEl.append(roundEffectsEl(card.effects));
+        if ((card.tags || []).length) entry.fxEl.append(roundTagsEl(card.tags));
+        entry.card.addClass("gm_combat_group_resolved gm_combat_group_carded");
+        this._position();
+      }
+      // "Ask me" (core/contest/engine.js roll.asks): a question with one button
+      // per choice under the cards. Resolves to the picked choice id, or to
+      // q.auto when the time runs out (the story is waiting on this round).
+      ask(q, timeoutMs = 2e4) {
+        return new Promise((resolve) => {
+          if (!this.el || !q?.choices?.length) return resolve(q?.auto);
+          const box2 = $("<div>").addClass("gm_ask");
+          const timer3 = $("<div>").addClass("gm_ask_timer");
+          const choices = $("<div>").addClass("gm_ask_choices");
+          let done = false;
+          const finish = (id) => {
+            if (done) return;
+            done = true;
+            clearTimeout(t);
+            box2.remove();
+            this._position();
+            resolve(id);
+          };
+          for (const c of q.choices) {
+            const btn = $("<div>").addClass("menu_button gm_ask_choice").toggleClass("gm_ask_auto", c.id === q.auto);
+            btn.append($("<span>").text(c.label));
+            if (c.hint) btn.append($("<small>").text(c.hint));
+            btn.on("click", () => finish(c.id));
+            choices.append(btn);
+          }
+          const auto = q.choices.find((c) => c.id === q.auto);
+          box2.append(
+            $("<div>").addClass("gm_ask_text").text(q.text || "Your choice:"),
+            choices,
+            timer3,
+            $("<div>").addClass("gm_ask_hint").text(`No answer in ${Math.round(timeoutMs / 1e3)} s picks "${auto?.label || "the default"}".`)
+          );
+          this.groupsEl.append(box2);
+          this._position();
+          box2[0].scrollIntoView({ block: "nearest" });
+          requestAnimationFrame(() => timer3.css({ transition: `width ${timeoutMs}ms linear`, width: "0%" }));
+          const t = setTimeout(() => finish(q.auto), timeoutMs);
+          this._askCancel = () => finish(q.auto);
+        });
+      }
+      // Pipeline finished — stop the dice cycle, swap the icon for a check and
+      // fade out.
+      done(text) {
+        if (!this.el) return;
+        clearInterval(this._faceTimer);
+        this._faceTimer = null;
+        this.icon.removeClass(DICE_FACES2.join(" ")).removeClass("fa-hand-fist gm_dice_rolling").addClass("fa-check");
+        this.status.find(".gm_dice_shimmer").remove();
+        this.status.text(text || "Combat resolved.");
+        this.el.addClass("gm_dice_resolved");
+        clearTimeout(this._closeTimer);
+        scheduleBubble(this, 1e4);
+        this._position();
+      }
+      close(instant = false) {
+        if (this._askCancel) {
+          const cancel = this._askCancel;
+          this._askCancel = null;
+          cancel();
+        }
+        clearTimeout(this._closeTimer);
+        this._closeTimer = null;
+        clearInterval(this._faceTimer);
+        this._faceTimer = null;
+        for (const index of [...this._rollTimers.keys()]) this.stopGroupRoll(index);
+        if (!this.el) return;
+        const el = this.el;
+        this._compact = null;
+        this.el = null;
+        this.groupsEl = null;
+        this._groupEls = [];
+        if (instant) {
+          el.remove();
+        } else {
+          el.addClass("gm_dice_fadeout");
+          setTimeout(() => el.remove(), 400);
+        }
+      }
+    };
+    var VS_SPLIT = /\s+(?:vs\.?|versus)\s+/i;
+    function fillTitle(el, title) {
+      el.empty();
+      const parts = richUI() ? String(title).split(VS_SPLIT) : [String(title)];
+      if (parts.length === 2) {
+        el.append(
+          $("<span>").addClass("gm_combat_title_side gm_combat_title_party").text(parts[0]),
+          $("<span>").addClass("gm_combat_title_vs").text("VS"),
+          $("<span>").addClass("gm_combat_title_side gm_combat_title_enemy").text(parts[1])
+        );
+      } else {
+        el.text(title);
+      }
+    }
+    function attachCombatToMessage(mesId, groups, winners) {
+      if (!rollAttachment()) return;
+      onMessageRendered(mesId, (mesEl) => {
+        if (mesEl.querySelector(".gm_roll_file")) return;
+        (groups || []).forEach((g, i) => {
+          const w = winners?.[i];
+          if (!w) return;
+          const pct = Math.max(0, Math.min(100, Math.round(Number(w.chance) || 0)));
+          appendResultChip(mesEl, {
+            icon: "fa-hand-fist",
+            title: g.title,
+            tier: `${w.name} (${pct}%)`,
+            outcome: w.outcome
           });
-          if (ok && host2.alive()) await host2.replace(manager);
-        } catch (err) {
-          gmNotify(err.message, "error");
+        });
+      });
+    }
+    function attachContestToMessage(mesId, rows, cards = null, icon = "") {
+      if (!rollAttachment()) return;
+      onMessageRendered(mesId, (mesEl) => {
+        if (mesEl.querySelector(".gm_roll_file")) return;
+        if (cards?.groups?.length) return appendRoundCards(mesEl, cards, icon);
+        for (const r of rows || []) {
+          if (!r?.title) continue;
+          appendResultChip(mesEl, { icon: r.icon || "fa-hand-fist", title: r.title, tier: r.tier, outcome: r.outcome });
         }
       });
     }
-    var index_default = `<!-- Game Manager templates rendered inside the Lumiverse extension root. -->
-
-<!-- Floating, draggable, resizable game manager window -->
-<div id="gm_floating_window">
-    <div id="gm_window_header">
-        <div id="gm_window_left">
-            <div id="gm_window_title"><i class="fa-solid fa-dice-d20"></i>&nbsp;Game Manager</div>
-            <!-- Post-pass tracker indicator: shown while the agent pass runs. -->
-            <div id="gm_agent_busy" style="display:none;" title="Game state tracker is running"><i class="fa-solid fa-compass"></i><span>Processing...</span></div>
-            <!-- Rerun lives on the LEFT, away from the edit toggle — the two
-                 were adjacent and misclicks kept triggering agent passes. -->
-            <div id="gm_btn_rerun" class="gm_window_btn" style="display:none;" title="Rerun agent pass"><i class="fa-solid fa-rotate-right"></i></div>
-        </div>
-        <div id="gm_window_actions">
-            <!-- Per-chat mode + feature/tab toggles (ui/chatModeDialog.js). -->
-            <div id="gm_settings_open" class="gm_window_btn" title="Settings and models"><i class="fa-solid fa-gear"></i></div>
-            <div id="gm_btn_mode" class="gm_window_btn" title="Chat mode — features and tabs for this chat"><i class="fa-solid fa-sliders"></i></div>
-            <!-- Master on/off switch (mirrors the Enabled checkbox in settings). -->
-            <div id="gm_btn_power" class="gm_window_btn" title="Extension on/off"><i class="fa-solid fa-power-off"></i></div>
-            <div id="gm_btn_edit" class="gm_window_btn" title="Edit mode"><i class="fa-solid fa-pen"></i></div>
-            <div id="gm_btn_close" class="gm_window_btn"><i class="fa-solid fa-xmark"></i></div>
-        </div>
-    </div>
-    <div id="gm_window_body">
-        <div id="gm_warning_strip"></div>
-        <div id="gm_tab_bar" class="gm_tab_bar"></div>
-        <div id="gm_tab_content"></div>
-        <div id="gm_controls">
-            <label title="Automatically add missing Game Manager context to story prompts in all chats">
-                <input type="checkbox" id="gm_auto_inject" role="switch" /> Auto-inject
-            </label>
-            <button type="button" id="gm_panel_models"><i class="fa-solid fa-sliders"></i> Models</button>
-        </div>
-    </div>
-</div>
-
-<!-- Extension settings drawer -->
-<div id="gm_settings_block" class="gm_settings">
-    <div class="inline-drawer">
-        <div class="inline-drawer-toggle inline-drawer-header">
-            <b>Game Manager settings</b>
-            <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
-        </div>
-        <div class="inline-drawer-content">
-            <div class="gm_settings_warning">
-                <i class="fa-solid fa-triangle-exclamation"></i>
-                <span>Automatic tracking makes extra model requests and may incur charges.</span>
-            </div>
-            <button id="gm_choose_models" type="button" class="menu_button" title="Assign a saved Lumiverse connection to each AI task">
-                <i class="fa-solid fa-sliders"></i> Models by feature
-            </button>
-            <hr class="sysHR" />
-
-            <label class="checkbox_label" for="gm_setting_enabled" title="Master switch for every Gamemaster feature">
-                <input id="gm_setting_enabled" type="checkbox" />
-                <span>Enabled</span>
-            </label>
-            <label class="checkbox_label" for="gm_setting_auto_inject" title="Leave this off to control placement with preset macros only.">
-                <input id="gm_setting_auto_inject" type="checkbox" />
-                <span>Auto-inject missing prompt blocks</span>
-            </label>
-            <label class="checkbox_label" for="gm_setting_bubble_btn" title="Mobile-friendly floating bubble that opens/closes the panel. Tapping elsewhere fades it into a ghost.">
-                <input id="gm_setting_bubble_btn" type="checkbox" />
-                <span>Bubble button (Mobile)</span>
-            </label>
-
-            <hr class="sysHR" />
-
-            <div class="gm_settings_sep">Current game</div>
-            <div class="gm_preset_row">
-                <button type="button" class="menu_button" id="gm_backup"><i class="fa-solid fa-download"></i>Export save</button>
-                <button type="button" class="menu_button" id="gm_import_save"><i class="fa-solid fa-upload"></i>Import save</button>
-                <input id="gm_save_file" type="file" accept=".json,.jsonl" hidden />
-            </div>
-            <div class="gm_port_help">Import a Game Manager save or a SillyTavern JSONL chat. Only the current game and per-chat rules transfer.</div>
-            <div class="gm_settings_sep">Character &amp; Scenario Presets</div>
-
-            <!-- Presets + panel actions, right under the master switches. -->
-            <div class="gm_preset_row">
-                <select id="gm_preset_select"></select>
-                <div id="gm_preset_save" class="menu_button menu_button_icon" title="Save current state as a preset"><i class="fa-solid fa-floppy-disk"></i></div>
-                <div id="gm_preset_load" class="menu_button menu_button_icon" title="Load preset (shared resources + character template)"><i class="fa-solid fa-folder-open"></i></div>
-                <div id="gm_preset_delete" class="menu_button menu_button_icon" title="Delete preset"><i class="fa-solid fa-trash"></i></div>
-            </div>
-            <div class="gm_preset_row">
-                <div id="gm_open_panel" class="menu_button"><i class="fa-solid fa-window-restore"></i>&nbsp;Open Panel</div>
-                <div id="gm_reset_panel" class="menu_button" title="Reset the panel and the bubble button to their default positions"><i class="fa-solid fa-arrows-rotate"></i>&nbsp;Reset Panel</div>
-                <div id="gm_custom_instructions" class="menu_button" title="Standing instructions injected into the pre-pass and post-pass LLM contexts"><i class="fa-solid fa-scroll"></i>&nbsp;Custom instructions</div>
-            </div>
-
-            <hr class="sysHR" />
-
-            <div class="inline-drawer gm_cat_drawer">
-                <div class="inline-drawer-toggle inline-drawer-header">
-                    <b>LLM</b>
-                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
-                </div>
-                <div class="inline-drawer-content">
-                    <div class="gm_settings_grid">
-                        <label class="checkbox_label" for="gm_setting_pre_pass" title="An LLM judges every action (rolls, transactions, warnings) instead of keyword matching">
-                            <input id="gm_setting_pre_pass" type="checkbox" />
-                            <span>Pre-pass router</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_router_heat" title="Lets the router sleep through calm scenes: a fire/snowflake button on the input bar, and the GM can put it to sleep or wake it. Off = the router judges every action (no button)">
-                            <input id="gm_setting_router_heat" type="checkbox" />
-                            <span>Router heat (sleep when calm)</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_feat_wizard" title="One-button LLM setup of party, roster and resources from a scenario description">
-                            <input id="gm_setting_feat_wizard" type="checkbox" />
-                            <span>Setup Wizard</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_feat_char_creator" title="Add Character modal: instant copy from an existing character or preset, or an LLM-generated sheet with review">
-                            <input id="gm_setting_feat_char_creator" type="checkbox" />
-                            <span>Character Creator</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_spawn_review" title="When the tracker detects a new character or enemy, queue a review chip instead of auto-creating a minimal sheet — clicking it generates the full sheet and opens the review page. Requires Character Creator + Agentic updates.">
-                            <input id="gm_setting_spawn_review" type="checkbox" />
-                            <span>Spawn review</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_dyn_enemies" title="Dynamic enemy creation: when the tracker detects a NEW enemy, its full sheet is generated and injected automatically — no review popup. Requires Spawn review + Enemies.">
-                            <input id="gm_setting_dyn_enemies" type="checkbox" />
-                            <span>Dyn Enemy Creation</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_deep_context" title="Send character card, persona, author's note and activated World Info to the extension's LLMs. Higher token cost.">
-                            <input id="gm_setting_deep_context" type="checkbox" />
-                            <span>Deep context</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_deep_context_engines" title="Deep context for the specialist engines only (dice rolls + transactions). Higher token cost per roll/spend check.">
-                            <input id="gm_setting_deep_context_engines" type="checkbox" />
-                            <span>Deep Context for Engines</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_auto_update" title="Post-pass: an LLM analyses each exchange and applies tool-tag state changes">
-                            <input id="gm_setting_auto_update" type="checkbox" />
-                            <span>Agentic updates</span>
-                        </label>
-                    </div>
-                    <div class="gm_field gm_field_inline gm_player_row">
-                        <label for="gm_setting_player_label" title="Player name — the name used for YOUR lines in the game engines' prompts (dice rolls, combat, state tracker...). Leave empty to use your current Lumiverse persona name.">Player name</label>
-                        <input id="gm_setting_player_label" class="gm_input" type="text" placeholder="(persona name)" maxlength="60" autocomplete="off" spellcheck="false" title="Player name — the name used for YOUR lines in the game engines' prompts (dice rolls, combat, state tracker...). Leave empty to use your current Lumiverse persona name." />
-                    </div>
-                    <div class="gm_field gm_field_inline gm_player_row">
-                        <label for="gm_setting_char_label" title="Character name — the name used for the AI's lines in the game engines' prompts (dice rolls, combat, state tracker...). Leave empty to use the message's own character name.">Character name</label>
-                        <input id="gm_setting_char_label" class="gm_input" type="text" placeholder="(character name)" maxlength="60" autocomplete="off" spellcheck="false" title="Character name — the name used for the AI's lines in the game engines' prompts (dice rolls, combat, state tracker...). Leave empty to use the message's own character name." />
-                    </div>
-                </div>
-            </div>
-
-            <div class="inline-drawer gm_cat_drawer">
-                <div class="inline-drawer-toggle inline-drawer-header">
-                    <b>Features</b>
-                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
-                </div>
-                <div class="inline-drawer-content">
-                    <div class="gm_field gm_field_inline gm_mode_row">
-                        <label for="gm_setting_default_mode" title="Mode every chat starts with until you pick one for it in the window (sliders button). 'Custom' uses the toggles below.">Default mode</label>
-                        <select id="gm_setting_default_mode" class="text_pole"></select>
-                    </div>
-                    <small class="gm_feat_hint">Global defaults. Each chat picks its own mode and toggles from the window's <i class="fa-solid fa-sliders"></i> button.</small>
-                    <div class="gm_settings_subhead">Game features</div>
-                    <div class="gm_settings_grid">
-                        <label class="checkbox_label" for="gm_setting_feat_warnings" title="AI notes on imminent needs (e.g. food running out) — panel strip + low-priority injection">
-                            <input id="gm_setting_feat_warnings" type="checkbox" />
-                            <span>Warnings</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_feat_dice" title="Dice rolls with animated tier bubbles on uncertain actions">
-                            <input id="gm_setting_feat_dice" type="checkbox" />
-                            <span>Dice rolls</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_feat_transactions" title="Fair-use checks when spending shared resources (money, food...)">
-                            <input id="gm_setting_feat_transactions" type="checkbox" />
-                            <span>Transactions</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_feat_enemies" title="Context-based enemies: AI-tracked sheets, archived when irrelevant, restored on return. Hidden entirely when unused.">
-                            <input id="gm_setting_feat_enemies" type="checkbox" />
-                            <span>Enemies</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_feat_rewrite" title="The pre-pass clarifies vague or contradictory actions: a highlighted tag appears on the message and the story engine receives the clarified intent">
-                            <input id="gm_setting_feat_rewrite" type="checkbox" />
-                            <span>Action rewrite</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_feat_skill_suggest" title="The pre-pass may suggest a tracked skill that clearly fits the action; the story engine is told to narrate its use (the cooldown is applied by the tracker afterwards). Requires Pre-Pass Router.">
-                            <input id="gm_setting_feat_skill_suggest" type="checkbox" />
-                            <span>Skill suggestions</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_feat_progression" title="EXP, levels and skill points. The post-pass grants EXP via <grant_exp>; the code computes level-ups. The curve is configured per scenario (Setup Wizard or the party header button).">
-                            <input id="gm_setting_feat_progression" type="checkbox" />
-                            <span>Progression</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_feat_skill_tree" title="Per-character skill trees: LLM-generated 6-tier segments unlocked with skill points. Requires Progression.">
-                            <input id="gm_setting_feat_skill_tree" type="checkbox" />
-                            <span>Skill Trees</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_feat_combat" title="Combat Mode (Text): when the pre-pass judges the action engages enemies, an opposed resolution runs — ALLY AI (uncommanded party members), ENEMY AI (blind to the player's action), a clash pass pairing both sides, and per-group dice shown side by side. Requires Enemies.">
-                            <input id="gm_setting_feat_combat" type="checkbox" />
-                            <span>Combat Mode</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_feat_ally_ai" title="ALLY AI: when the player didn't command every party member, friendly actions are invented for the rest. Requires Combat Mode.">
-                            <input id="gm_setting_feat_ally_ai" type="checkbox" />
-                            <span>Ally AI</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_feat_death" title="Permadeath: the post-pass is directed to be realistic about lethal damage and may kill characters via <deaths>. Dead characters stop acting and can only be revived manually (edit mode).">
-                            <input id="gm_setting_feat_death" type="checkbox" />
-                            <span>Permadeath</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_feat_roster_rotation" title="Roster rotation: the post-pass tracker moves party characters who are no longer in the scene with your character to the roster (full sheet kept) and brings benched characters with a sheet back when they rejoin, up to the party cap. Pinned characters and your persona's character never leave.">
-                            <input id="gm_setting_feat_roster_rotation" type="checkbox" />
-                            <span>Roster rotation</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_feat_wi_ordering" title="Activate party lore: while a character is in the party, their World Info entry (title or key = their name, first/last name or alias) is forced for this turn within Lumiverse’s budget. Global and character lorebooks only (chat and persona books untouched). Lasts one generation: your lorebook is never edited.">
-                            <input id="gm_setting_feat_wi_ordering" type="checkbox" />
-                            <span>Activate party lore</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_feat_bonds" title="Bonds: where each NPC stands with the player — a stage (Stranger … Best friend, Crush, Wary, Hostile) and the open threads between them. The chat's bars (Trust, Affection...) move only through threads the post-pass reports and gate each stage. On by default in the Romance and Slice of life modes.">
-                            <input id="gm_setting_feat_bonds" type="checkbox" />
-                            <span>Bonds</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_feat_chrono" title="Time: the post-pass keeps a world clock (set once, then only elapsed time), the player's daily schedule (optionally the whole party's) and the plans made in the story (a dinner on Sunday, a meeting at dawn). The clock goes in the high-priority macro, the day's schedule and the next 7 days of plans in the low-priority one.">
-                            <input id="gm_setting_feat_chrono" type="checkbox" />
-                            <span>Time (clock, schedules, plans)</span>
-                        </label>
-                    </div>
-                    <div class="gm_settings_subhead" title="A hidden tab is not tracked: the AI no longer sees or changes that part of the sheets for this chat (the data is kept).">Tabs</div>
-                    <div class="gm_settings_grid">
-                        <label class="checkbox_label" for="gm_setting_tab_inventory"><input id="gm_setting_tab_inventory" type="checkbox" /><span>Inventory</span></label>
-                        <label class="checkbox_label" for="gm_setting_tab_skills"><input id="gm_setting_tab_skills" type="checkbox" /><span>Skills</span></label>
-                        <label class="checkbox_label" for="gm_setting_tab_passives"><input id="gm_setting_tab_passives" type="checkbox" /><span>Passives</span></label>
-                        <label class="checkbox_label" for="gm_setting_tab_statuses"><input id="gm_setting_tab_statuses" type="checkbox" /><span>Statuses</span></label>
-                        <label class="checkbox_label" for="gm_setting_tab_shared"><input id="gm_setting_tab_shared" type="checkbox" /><span>Resource Manager</span></label>
-                        <label class="checkbox_label" for="gm_setting_tab_custom"><input id="gm_setting_tab_custom" type="checkbox" /><span>Custom</span></label>
-                    </div>
-                    <div class="gm_settings_subhead" title="These apply to every chat.">Engine (all chats)</div>
-                    <div class="gm_settings_grid">
-                        <label class="checkbox_label" for="gm_setting_feat_injection" title="Inject state via {{gamemaster-low-priority}} / {{gamemaster-high-priority}}">
-                            <input id="gm_setting_feat_injection" type="checkbox" />
-                            <span>Injection</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_cache_first" title="Cache-first: {{gamemaster-low-priority}} only carries persistent state (warnings, always-inject entries, brief) so the prompt prefix stays cached. Per-turn readouts and enemy state move into {{gamemaster-high-priority}}.">
-                            <input id="gm_setting_cache_first" type="checkbox" />
-                            <span>Cache-first injection</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_rich_clash" title="Rich clash UI: face-off titles with a VS pill, party/enemy role chips and a VS badge between opposing sides in the combat bubble. Off = simple layout.">
-                            <input id="gm_setting_rich_clash" type="checkbox" />
-                            <span>Rich Clash UI</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_combat_legacy" title="Runs the old combat pipeline (ally AI + enemy AI + clash resolver) where the tracker reads damage from the narration. Off = combat rounds commit their effects (damage, costs, knockouts) before the story is written, so the narration always matches the round.">
-                            <input id="gm_setting_combat_legacy" type="checkbox" />
-                            <span>Legacy combat</span>
-                        </label>
-                    </div>
-                    <div class="gm_field gm_field_inline gm_mode_row">
-                        <label for="gm_setting_contest_preset" title="How combat rounds are rolled when Legacy combat is off. Universal: the oracle sets each group's odds, one weighted pick. Heroic: d20 + modifier vs DC (the oracle reads the sheets for the numbers), initiative rolled once, escalation (+1 to party rolls per round), crit/fumble statuses and a momentum meter that buys a reroll. Gritty: dice pools, a harm ladder instead of numbers, advantage and enemy morale. Story-first: only the party rolls (2d6 bands), no opposition call, side clocks. Tactical: tempo timeline, step dice, range bands, combo chains and weakness breaks. Duelist: Strike/Feint/Guard stances, step dice, harm ladder, momentum and exploding dice.">Combat rules</label>
-                        <select id="gm_setting_contest_preset" class="text_pole"></select>
-                    </div>
-                    <div class="gm_settings_grid">
-                        <label class="checkbox_label" for="gm_setting_deterministic_clashes" title="Legacy combat only. NOT RECOMMENDED: the clash resolver commits sheet-derived damage expressions, resource costs and status effects into the tier outcome lines aiming to help the post-pass agent. This is overkill and may actually make things worse.">
-                            <input id="gm_setting_deterministic_clashes" type="checkbox" />
-                            <span>Deterministic Clashes</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_roll_attachment" title="Render roll and combat results as file-style attachment chips under the player's message. Off = nothing is attached.">
-                            <input id="gm_setting_roll_attachment" type="checkbox" />
-                            <span>Roll attachments</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_value_guidelines" title="Inject the shared NUMERIC VALUE GUIDELINES into the engine prompts (tracker, combat engines, pre-pass): arithmetic values (15-9+2) and true-RNG dice (1d20, 8/1d2 chance triggers). Off = engines keep their own instructions; parsing still works.">
-                            <input id="gm_setting_value_guidelines" type="checkbox" />
-                            <span>Advanced Calculations</span>
-                        </label>
-                    </div>
-                </div>
-            </div>
-
-            <div class="inline-drawer gm_cat_drawer">
-                <div class="inline-drawer-toggle inline-drawer-header">
-                    <b>Interface</b>
-                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
-                </div>
-                <div class="inline-drawer-content">
-                    <div class="gm_settings_grid">
-                        <label class="checkbox_label" for="gm_setting_open_panel">
-                            <input id="gm_setting_open_panel" type="checkbox" />
-                            <span>Open on startup</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_debug_mode">
-                            <input id="gm_setting_debug_mode" type="checkbox" />
-                            <span>Debug logging</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_hotbar" title="Action hotbar above the chat input bar: Skills/Items pills open per-character drawers with entry details and a shortcut to Game Manager actions.">
-                            <input id="gm_setting_hotbar" type="checkbox" />
-                            <span>Action Hotbar</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_quick_button" title="The bolt button on the input bar that toggles quick battle (fight rounds without a story reply). Hiding it also leaves quick battle as it is in each chat.">
-                            <input id="gm_setting_quick_button" type="checkbox" />
-                            <span>Quick battle button</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_router_button" title="The fire/snowflake button on the input bar for router heat. Hidden, the GM still puts the router to sleep and wakes it.">
-                            <input id="gm_setting_router_button" type="checkbox" />
-                            <span>Router heat button</span>
-                        </label>
-                    </div>
-                    <div class="gm_field gm_field_inline">
-                        <label for="gm_setting_bg_opacity">Opacity</label>
-                        <input id="gm_setting_bg_opacity" type="range" min="10" max="100" step="5" />
-                        <span id="gm_bg_opacity_value"></span>
-                    </div>
-                </div>
-            </div>
-
-            <div class="inline-drawer gm_cat_drawer">
-                <div class="inline-drawer-toggle inline-drawer-header">
-                    <b>Notifications</b>
-                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
-                </div>
-                <div class="inline-drawer-content">
-                    <div class="gm_settings_grid">
-                        <label class="checkbox_label" for="gm_setting_notify" title="Master switch: game-state events pop up in the status bubble above the input bar. Suppressed while edit mode is on.">
-                            <input id="gm_setting_notify" type="checkbox" />
-                            <span>Notifications</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_notify_stats" title="Notify when a resource or attribute changes (HP -12, STR +1...) or a free-text detail / custom entry is rewritten (Clothing: old → new)">
-                            <input id="gm_setting_notify_stats" type="checkbox" />
-                            <span>Stats, resources & details</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_notify_items" title="Notify when items are gained or lost">
-                            <input id="gm_setting_notify_items" type="checkbox" />
-                            <span>Items</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_notify_skills" title="Notify when a skill is used (cooldown starts) or earned (skill tree unlocks, grants)">
-                            <input id="gm_setting_notify_skills" type="checkbox" />
-                            <span>Skills used / earned</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_notify_progression" title="Notify on EXP grants and level-ups (with skill points awarded)">
-                            <input id="gm_setting_notify_progression" type="checkbox" />
-                            <span>EXP & level-ups</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_notify_states" title="Notify on deaths, knockouts, recoveries and status effects">
-                            <input id="gm_setting_notify_states" type="checkbox" />
-                            <span>States & statuses</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_notify_dice" title="Notify when the engine rolls true random dice from LLM-reported values (Dice Rolled 1d20 → result)">
-                            <input id="gm_setting_notify_dice" type="checkbox" />
-                            <span>Dice rolls</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_notify_enemies" title="Also notify for enemy sheets (HP changes, skill use...). Off by default to avoid combat spam.">
-                            <input id="gm_setting_notify_enemies" type="checkbox" />
-                            <span>Include enemies</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_notify_bonds" title="Notify on bond changes: threads opened, updated, resolved or settled, and stage moves">
-                            <input id="gm_setting_notify_bonds" type="checkbox" />
-                            <span>Bonds</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_notify_chrono" title="Notify on time events: a new day, time skips of an hour or more, plans added, moved, kept, missed or cancelled">
-                            <input id="gm_setting_notify_chrono" type="checkbox" />
-                            <span>Time</span>
-                        </label>
-                        <label class="checkbox_label" for="gm_setting_notify_attach" title="Also log the post-pass notifications under the AI message that caused them (a collapsible line, kept per swipe and saved with the chat)">
-                            <input id="gm_setting_notify_attach" type="checkbox" />
-                            <span>Attach to message</span>
-                        </label>
-                    </div>
-                </div>
-            </div>
-
-            <div class="inline-drawer gm_cat_drawer">
-                <div class="inline-drawer-toggle inline-drawer-header">
-                    <b>Sounds</b>
-                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
-                </div>
-                <div class="inline-drawer-content">
-                    <div class="gm_settings_grid">
-                        <label class="checkbox_label" for="gm_setting_sound" title="Synthesized dice sounds (Web Audio, no assets): a tumbling roll while the dice/combat bubbles animate, and a distinct jingle per outcome — Critical Failure, Failure, Success, Critical Success.">
-                            <input id="gm_setting_sound" type="checkbox" />
-                            <span>Dice sounds</span>
-                        </label>
-                    </div>
-                    <div class="gm_field gm_field_inline">
-                        <label for="gm_setting_sound_volume">Volume</label>
-                        <input id="gm_setting_sound_volume" type="range" min="0" max="100" step="5" />
-                        <span id="gm_sound_volume_value"></span>
-                    </div>
-                    <div class="gm_field gm_field_inline">
-                        <label for="gm_setting_roll_duration" title="How long the dice roll animation (tier sweep + tumble sound) lasts. A random ±0.2s variation is added per roll so repeats don't feel mechanical.">Rolling time</label>
-                        <input id="gm_setting_roll_duration" type="range" min="500" max="5000" step="100" />
-                        <span id="gm_roll_duration_value"></span>
-                    </div>
-                </div>
-            </div>
-
-        </div>
-    </div>
-</div>
-`;
-    init_context();
-    init_context();
-    init_context();
-    var defaultPresets = [
-      {
-        name: "Default Preset",
-        characterTemplate: {
-          resources: [
-            { name: "Health", value: 100, min: 0, max: "100+(Level*10)" },
-            { name: "Mana", value: 50, min: 0, max: 50 },
-            { name: "Stamina", value: 30, min: 0, max: 30 },
-            { name: "Sanity", value: 80, min: 0, max: 100 },
-            { name: "Stress", value: 20, min: 0, max: 100 },
-            { name: "Ammo", value: 24, min: 0, max: 36 }
-          ],
-          attributes: [
-            { name: "Strength", value: 5 },
-            { name: "Fortitude", value: 5 },
-            { name: "Dexterity", value: 5 },
-            { name: "Charisma", value: 5 }
-          ],
-          inventory: [],
-          skills: [],
-          passives: []
-        },
-        sharedResources: [
-          { name: "Dinheiro", qty: 0, description: "Party money." },
-          { name: "Expendable", qty: 0, description: "Party expendable supplies." }
-        ]
+    function appendRoundCards(mesEl, cards, icon) {
+      const box2 = $("<div>").addClass("gm_roll_file gm_round_file").append(resultGroup(roundCardsEl(cards, { icon }), roundSummary(cards)));
+      const wrap = mesEl.querySelector(".gm_cards");
+      if (wrap) $(wrap).append(box2);
+      else $(mesEl.querySelector(".gm_anchor")).after(box2);
+    }
+    var combatBubble = new CombatBubble();
+    registerAttachmentRestorer((mesEl, msg) => {
+      if (!msg?.is_user) return;
+      if (msg?.gm_contest?.cards?.groups?.length) {
+        if (!rollAttachment() || mesEl.querySelector(".gm_roll_file")) return;
+        appendRoundCards(mesEl, msg.gm_contest.cards, msg.gm_contest.icon || "");
+        return;
       }
-    ];
+      if (Array.isArray(msg?.gm_contest?.chips) && msg.gm_contest.chips.length) {
+        if (!rollAttachment() || mesEl.querySelector(".gm_roll_file")) return;
+        for (const r of msg.gm_contest.chips) {
+          if (r?.title) appendResultChip(mesEl, { icon: r.icon || "fa-hand-fist", title: r.title, tier: r.tier, outcome: r.outcome });
+        }
+        return;
+      }
+      const stored = msg?.gm_combat;
+      if (!rollAttachment() || !Array.isArray(stored?.groups) || !stored.groups.length) return;
+      if (mesEl.querySelector(".gm_roll_file")) return;
+      stored.groups.forEach((g, i) => {
+        const w = stored.winners?.[i];
+        if (!g?.title || !w?.name) return;
+        const pct = Math.max(0, Math.min(100, Math.round(Number(w.chance) || 0)));
+        appendResultChip(mesEl, {
+          icon: "fa-hand-fist",
+          title: g.title,
+          tier: `${w.name} (${pct}%)`,
+          outcome: w.outcome
+        });
+      });
+    });
+    init_characterSpawner();
+    init_context();
     init_constants();
-    init_stateManager();
-    init_features();
+    init_debug();
+    var _ctx = null;
+    function audioCtx() {
+      try {
+        const s = extension_settings[extensionName];
+        if (!s.enabled || !s.sound_enabled) return null;
+        if (!_ctx || _ctx.state === "closed") {
+          _ctx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (_ctx.state === "suspended") _ctx.resume();
+        return _ctx;
+      } catch (e) {
+        logDebug("soundFx: audio unavailable", e);
+        return null;
+      }
+    }
+    function masterChain(c) {
+      const v = Number(extension_settings[extensionName].sound_volume);
+      const vol = Number.isFinite(v) ? Math.min(1, Math.max(0, v / 100)) : 0.6;
+      const g = c.createGain();
+      g.gain.value = vol;
+      const lp = c.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.value = 2200;
+      lp.Q.value = 0.5;
+      g.connect(lp).connect(c.destination);
+      return g;
+    }
+    function blip(c, out, { freq, start: start2, dur = 0.08, type = "triangle", gain = 0.5, slideTo = null }) {
+      const osc = c.createOscillator();
+      const env = c.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, start2);
+      if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, start2 + dur);
+      env.gain.setValueAtTime(1e-4, start2);
+      env.gain.linearRampToValueAtTime(gain, start2 + 0.015);
+      env.gain.exponentialRampToValueAtTime(1e-4, start2 + dur);
+      osc.connect(env).connect(out);
+      osc.start(start2);
+      osc.stop(start2 + dur + 0.02);
+    }
+    function playRoll(durationMs = 1500) {
+      const c = audioCtx();
+      if (!c) return;
+      const out = masterChain(c);
+      const t0 = c.currentTime + 0.01;
+      const dur = Math.max(0.2, durationMs / 1e3);
+      const clicks = Math.max(6, Math.round(dur * 7));
+      for (let i = 0; i < clicks; i++) {
+        blip(c, out, {
+          freq: 240 + Math.random() * 380,
+          start: t0 + Math.pow(i / clicks, 0.7) * dur * 0.92 + Math.random() * 0.02,
+          dur: 0.07,
+          type: "sine",
+          gain: 0.1 + Math.random() * 0.06
+        });
+      }
+    }
+    function playTierResult(tierName) {
+      const c = audioCtx();
+      if (!c) return;
+      const out = masterChain(c);
+      const t0 = c.currentTime + 0.01;
+      const name = String(tierName || "").toLowerCase();
+      const isCrit = name.includes("critical");
+      const isFail = name.includes("fail");
+      if (isFail && isCrit) {
+        blip(c, out, { freq: 196, start: t0, dur: 0.26, type: "sawtooth", gain: 0.16, slideTo: 150 });
+        blip(c, out, { freq: 147, start: t0 + 0.3, dur: 0.45, type: "sawtooth", gain: 0.16, slideTo: 98 });
+      } else if (isFail) {
+        blip(c, out, { freq: 330, start: t0, dur: 0.18, type: "sine", gain: 0.28 });
+        blip(c, out, { freq: 262, start: t0 + 0.2, dur: 0.32, type: "sine", gain: 0.28 });
+      } else if (isCrit) {
+        const notes = [523, 659, 784, 1047];
+        notes.forEach((f, i) => blip(c, out, {
+          freq: f,
+          start: t0 + i * 0.12,
+          dur: i === notes.length - 1 ? 0.45 : 0.14,
+          type: "triangle",
+          gain: 0.26
+        }));
+      } else {
+        blip(c, out, { freq: 392, start: t0, dur: 0.16, type: "sine", gain: 0.28 });
+        blip(c, out, { freq: 523, start: t0 + 0.18, dur: 0.34, type: "sine", gain: 0.28 });
+      }
+    }
+    init_debug();
+    var effects = /* @__PURE__ */ new Map([
+      ["status", [statusBubble, "show update result notify done close"]],
+      ["dice", [diceBubble, "show addTier startRoll resolve resolveNoRoll close"]],
+      ["combat", [combatBubble, "show showActions addEnemyActions update syncGroups setNotes resolveGroup startGroupRoll done close"]],
+      ["sound", [{ playRoll, playTierResult }, "playRoll playTierResult"]]
+    ]);
+    var timer2;
+    var playing;
+    var queued = [];
+    function drain(skipDelay = false) {
+      clearTimeout(timer2);
+      timer2 = null;
+      while (queued.length) {
+        const { target, method, args, taskId } = queued.shift();
+        const row = effects.get(target);
+        if (target === "sound" && (skipDelay || document.hidden)) continue;
+        row[0][method](...args);
+        if (method === "playRoll") {
+          playing = taskId;
+          timer2 = setTimeout(drain, Math.min(1e4, Math.max(0, Number(args[0]) || 0)));
+          break;
+        }
+      }
+    }
+    function effect({ target, method, args, taskId }) {
+      if (target === "notice") return gmNotify(args[0], method);
+      const row = effects.get(target);
+      if (!row || !row[1].split(" ").includes(method)) return;
+      if (target === "status") return row[0][method](...args);
+      if (timer2 && playing !== taskId) drain(true);
+      queued.push({ target, method, args, taskId });
+      if (!timer2) drain();
+    }
+    function finished(msg, chat, idle) {
+      if (msg.briefs) for (const brief of msg.briefs) characterSpawner.queueBrief(brief, true);
+      const missed = msg.replayed || msg.missed;
+      if (idle && (missed || !msg.version)) {
+        drain(true);
+        if (statusBubble.el && !statusBubble.el.is(".gm_status_done,.gm_note_only")) statusBubble.close(true);
+        for (const bubble of [diceBubble, combatBubble]) {
+          if (bubble.el && !bubble.el.hasClass("gm_dice_resolved")) bubble.close(true);
+        }
+      }
+      if (!missed) return;
+      if (msg.notice) gmNotify(msg.notice.text, msg.notice.method);
+      const last = chat.at(-1);
+      if (!idle || !msg.post || !msg.version || last?.id !== msg.messageId) return;
+      const lines = last.gm_log?.[String(last.swipe_id ?? 0)];
+      if (!Array.isArray(lines) || !lines.length || !Array.isArray(lines[0])) return;
+      const title = lines[0].map((t) => t?.t || "").join("");
+      statusBubble.notify(title + (lines.length > 1 ? " · +" + (lines.length - 1) + " more" : ""), 4500, false);
+    }
+    function choose(question, ms) {
+      drain(true);
+      return combatBubble.ask(question, ms);
+    }
+    function stopEffects() {
+      clearTimeout(timer2);
+      timer2 = null;
+      queued.length = 0;
+      for (const [bubble] of effects.values()) bubble.close?.(true);
+    }
     function makeRng(seed) {
       let a = Number(seed) >>> 0 || 1;
       return function() {
@@ -13598,6 +14253,830 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
       }
       return fell;
     }
+    var _quickPending = [];
+    function quickPhrase(intent) {
+      const what = [intent?.action, intent?.target].filter(Boolean).join(" ");
+      return intent?.isPlayer ? what : `${intent?.actor}: ${what}`;
+    }
+    function setQuickAction(intent) {
+      if (!intent?.actor || !intent?.action) return;
+      const key3 = contestKey(intent.actor);
+      _quickPending = _quickPending.filter((i) => contestKey(i.actor) !== key3);
+      _quickPending.push({ actor: intent.actor, action: intent.action, target: intent.target || "", isPlayer: !!intent.isPlayer });
+    }
+    function clearQuickActions() {
+      _quickPending = [];
+    }
+    function quickActions() {
+      return _quickPending.slice();
+    }
+    function takeQuickActions() {
+      const out = _quickPending;
+      _quickPending = [];
+      return out;
+    }
+    function applyQuickActions(plan, intents, kind = "clash") {
+      if (!Array.isArray(intents) || !intents.length) return plan;
+      const p = plan && typeof plan === "object" ? plan : {};
+      p.nothing = false;
+      if (kind === "clash") p.combat = { ...p.combat || {}, engaged: true };
+      else p.contest = { ...p.contest || {}, kind, rivals: p.contest?.rivals || [], round: true };
+      const acts = Array.isArray(p.acts) ? p.acts.slice() : [];
+      for (const it of intents) {
+        const what = [it.action, it.target].filter(Boolean).join(" ");
+        if (it.isPlayer) {
+          p.quickAction = what;
+          continue;
+        }
+        const key3 = contestKey(it.actor);
+        const act = { actor: it.actor, speed: 0, title: it.action, text: what, target: it.target || "" };
+        const i = acts.findIndex((a) => contestKey(a.actor) === key3);
+        if (i >= 0) acts[i] = { ...act, speed: acts[i].speed || 0 };
+        else acts.push(act);
+      }
+      p.acts = acts;
+      return p;
+    }
+    function continueContestPlan(plan, activeKind) {
+      if (!activeKind || activeKind === "clash") return plan;
+      const p = plan && typeof plan === "object" ? plan : {};
+      if (p.contestEnd || p.combat?.engaged || p.contest?.kind || p.contest?.round === false) return p;
+      p.nothing = false;
+      p.contest = { kind: activeKind, rivals: [], round: true };
+      return p;
+    }
+    function plannedContestKind(plan) {
+      const c = plan?.contest;
+      if (!c?.kind || c.kind === "clash" || c.round === false) return null;
+      return String(c.kind);
+    }
+    init_context();
+    init_constants();
+    init_features();
+    init_debug();
+    init_stateManager();
+    init_resourceScaler();
+    init_bonds();
+    init_chrono();
+    init_schemas();
+    init_scenarioBrief();
+    var _pendingHigh = [];
+    var _pendingLow = [];
+    var _lastHigh = "";
+    var _lastLow = "";
+    var _prevHigh = "";
+    var _prevLow = "";
+    function enabled() {
+      const s = gmSettings();
+      return !!(s.enabled && s.feature_injection);
+    }
+    function txt(v) {
+      return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    }
+    var oneLine = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
+    function block(tag, guidance, lines) {
+      return [`<${tag}>`, ...guidance ? [guidance] : [], ...lines, `</${tag}>`].join("\n");
+    }
+    function entryText(section, e, c) {
+      switch (section) {
+        case "resources": {
+          const max = resolveResourceMax(c, e);
+          return Number.isFinite(max) ? `${e.value ?? 0}/${max}` : String(e.value ?? 0);
+        }
+        case "attributes":
+          return String(e.value ?? 0);
+        case "traits": {
+          const explain = e.inject_description ? oneLine(e.description) : "";
+          return `${String(e.value ?? "")}${explain ? ` (${explain})` : ""}`;
+        }
+        case "inventory":
+          return (e.qty ?? 1) !== 1 ? `carrying ${e.qty}` : "carrying";
+        case "skills":
+          return (Number(e.cooldown_left) || 0) > 0 ? "on cooldown" : "ready";
+        case "statuses":
+          return String(e.modifiers || "").trim() || "active";
+        default:
+          return "active";
+      }
+    }
+    function characterBlock(c, mode) {
+      const lines = [];
+      if (mode) {
+        const reason = oneLine(c.state?.reason);
+        lines.push(`<state>${txt(mode.status.replace(/_/g, " "))}${reason ? ` (${txt(reason)})` : ""}</state>`);
+      }
+      if (mode?.status !== "dead") {
+        for (const k of CHARACTER_CONTAINERS) {
+          if (!containerEnabled(k)) continue;
+          for (const e of (c[k] || []).filter((x) => x.always_inject)) {
+            const val = oneLine(entryText(k, e, c));
+            const tag2 = nameTag(e.name, "detail");
+            lines.push(`<${tag2}>${txt(val)}</${tag2}>`);
+          }
+        }
+      }
+      if (!lines.length) return "";
+      const tag = nameTag(c.name);
+      return lines.length === 1 ? `<${tag}>${lines[0]}</${tag}>` : block(tag, "", lines);
+    }
+    function personaName() {
+      return String(getContext()?.name1 || "").trim() || "the player";
+    }
+    function queueHigh(xmlBlock) {
+      if (!xmlBlock) return;
+      _pendingHigh.push(xmlBlock);
+    }
+    var _stashedHigh = /* @__PURE__ */ new Map();
+    var STASH_LIMIT = 10;
+    function stashHigh(mesId) {
+      const id = Number(mesId);
+      if (!Number.isFinite(id)) return;
+      const high = _pendingHigh.join("\n");
+      const low = _pendingLow.join("\n");
+      if (!high && !low) return;
+      _stashedHigh.set(id, { high, low });
+      for (const k of _stashedHigh.keys()) {
+        if (k < id - STASH_LIMIT) _stashedHigh.delete(k);
+      }
+      logDebug(`[GM DIAG] stashHigh: key=${id} highChars=${high.length} lowChars=${low.length} keys=[${[..._stashedHigh.keys()]}]`);
+    }
+    function replayHigh(mesId) {
+      const stored = _stashedHigh.get(Number(mesId));
+      if (!stored) {
+        logDebug(`[GM DIAG] replayHigh: MISS for message ${mesId} (stashed keys=[${[..._stashedHigh.keys()]}])`);
+        return false;
+      }
+      logDebug(`injection: replaying stashed results for message ${mesId} (swipe/regenerate)`);
+      logDebug(`[GM DIAG] replayHigh: HIT for message ${mesId} (high=${stored.high.length} chars, low=${stored.low.length} chars re-queued)`);
+      if (stored.high) _pendingHigh.push(stored.high);
+      if (stored.low) {
+        _pendingLow.push(...stored.low.split("\n").filter(Boolean));
+      }
+      return true;
+    }
+    function queueRewrite(text) {
+      const t = txt(String(text ?? "").trim());
+      if (!t) return;
+      queueHigh(block("action_rewrite", "The player's action, clarified (vague, meta or contradictory parts resolved). Their original dialogue still stands.", [t]));
+    }
+    function queueSkillUse(character, skill, cost = "") {
+      const c = txt(oneLine(character));
+      const sk = txt(oneLine(skill));
+      const co = txt(oneLine(cost));
+      if (!c || !sk) return;
+      const costNote = co ? ` Narrate its cost (${co}) as paid, exactly as the skill describes.` : "";
+      queueHigh(`<skill_use>${c} uses ${sk} in this action.${costNote}</skill_use>`);
+    }
+    function queueClashOverride() {
+      queueHigh(`<clash_override>A clash outcome that interrupts, cancels or negates an action overrides any skill_use for it: that action fails before it happens. Narrate only the interruption; no cost, no effect.</clash_override>`);
+    }
+    function queueLowOnce(line2) {
+      if (!line2 || !enabled()) return;
+      _pendingLow.push(line2);
+    }
+    function queueLowNote(text) {
+      const t = txt(oneLine(text));
+      if (!t) return;
+      queueLowOnce(`Note: ${t}`);
+    }
+    function cacheFirst() {
+      return extension_settings[extensionName]?.cache_first !== false;
+    }
+    function bondsBlock(d, s) {
+      const cfg = s.feature_bonds ? bondConfig(d) : null;
+      if (!cfg?.inject || cfg.placement !== "low" || !cfg.defs.length) return "";
+      const user = personaName();
+      const players = playerNames();
+      const lines = (d.characters || []).filter((c) => c.state?.mode !== "dead" && !isPlayerSheet(c, players)).sort((a, b) => String(a.name ?? "").localeCompare(String(b.name ?? ""))).map((c) => {
+        const p = bondStoryParts(d, c, user);
+        if (!p) return "";
+        const tag = nameTag(c.name);
+        const body2 = [`${p.stage}: ${p.note}`, ...p.threads.length ? ["Still open between them:", ...p.threads.map((t) => `- ${t}`)] : []];
+        return [`<${tag}>`, ...body2.map(txt), `</${tag}>`].join("\n");
+      }).filter(Boolean);
+      if (!lines.length) return "";
+      return block("bonds", `Where each character stands with ${txt(user)}: play the stage as part of who they are, and let the open threads carry over. Never state it outright.`, lines);
+    }
+    function buildTurnContext() {
+      const d = stateManager.getData();
+      const s = gmSettings();
+      const parts = [];
+      if (s.feature_chrono) {
+        const clock = clockInjectionText(d, txt);
+        if (clock) parts.push(clock);
+      }
+      if (s.feature_enemies && (d.enemies || []).length) {
+        const lines = d.enemies.map((e) => {
+          const res = (e.resources || []).map((r) => `${r.name} ${r.value}/${resolveResourceMax(e, r)}`).join(", ");
+          const st = (e.statuses || []).map((x) => x.name).join(", ");
+          const tag = nameTag(e.name, "enemy");
+          return `<${tag}>${txt([res, st].filter(Boolean).join("; ") || "present")}</${tag}>`;
+        });
+        parts.push(block("enemies", "Active enemies in the scene.", lines));
+      }
+      if (_pendingLow.length) {
+        const oneShot = _pendingLow.splice(0, _pendingLow.length);
+        _lastLow = oneShot.join("\n");
+        parts.push(...oneShot);
+      }
+      return parts;
+    }
+    function consumeHigh() {
+      if (!enabled()) return "";
+      const turn = cacheFirst() ? buildTurnContext() : [];
+      if (_pendingHigh.length === 0 && !turn.length) return "";
+      const out = _pendingHigh.join("\n");
+      _pendingHigh = [];
+      if (out) _lastHigh = out;
+      const blocks = [];
+      if (out) {
+        blocks.push(block("gamemaster_result", "Outcomes the game system just resolved. Narrate them as they are, in prose: never quote numbers or tags, never add actions or results not shown here.", [out]));
+      }
+      if (turn.length) {
+        blocks.push(block("gamemaster_turn_context", "Background facts for this turn. Use them for consistency; don't recite them.", turn));
+      }
+      return blocks.join("\n");
+    }
+    function discardPending() {
+      if (_pendingHigh.length || _pendingLow.length) {
+        logDebug(`injection: discarding ${_pendingHigh.length} stale high / ${_pendingLow.length} stale low entries`);
+      }
+      _pendingHigh = [];
+      _pendingLow = [];
+    }
+    function buildLowPriority() {
+      if (!enabled()) return "";
+      const d = stateManager.getData();
+      const parts = [];
+      const byName = (a, b) => String(a.name ?? "").localeCompare(String(b.name ?? ""));
+      const brief = scenarioBriefInjection();
+      if (brief) parts.push(brief);
+      const s = gmSettings();
+      for (const w of s.feature_warnings ? [...d.warnings || []].sort(byName) : []) {
+        const text = oneLine(w.text);
+        parts.push(`<warning>${txt(oneLine(w.name))}${text ? `: ${txt(text)}` : ""}</warning>`);
+      }
+      const shared = containerEnabled("sharedResources") ? d.sharedResources || [] : [];
+      for (const r of shared.filter((x) => x.always_inject).sort(byName)) {
+        const tag = nameTag(r.name, "resource");
+        parts.push(`<${tag}>${txt(oneLine(r.qty))}</${tag}>`);
+      }
+      const custom = containerEnabled("custom") ? d.custom || [] : [];
+      for (const c of custom.filter((x) => x.always_inject).sort(byName)) {
+        const tag = nameTag(c.name, "detail");
+        parts.push(`<${tag}>${txt(oneLine(c.value))}</${tag}>`);
+      }
+      for (const c of d.characters || []) {
+        const mode = c.state ? CHARACTER_STATES[c.state.mode] : null;
+        const blockText = characterBlock(c, mode);
+        if (blockText) parts.push(blockText);
+      }
+      if (s.feature_chrono) {
+        const scheds = scheduleInjectionLines(d, stateManager.chronoOwners(playerNames()), txt);
+        const plans = planInjectionLines(d, txt);
+        if (scheds.length || plans.length) {
+          const guide = chronoGuideText(d, { clock: !!d.chrono?.inject_clock, schedules: scheds.length > 0, plans: plans.length > 0 }, txt(personaName()));
+          parts.push(block("chronogram", guide, [...scheds, ...plans]));
+        }
+      }
+      const bonds = bondsBlock(d, s);
+      if (bonds) parts.push(bonds);
+      if (!cacheFirst()) parts.push(...buildTurnContext());
+      if (!parts.length) return "";
+      return block("gamemaster_context", "Tracked facts about the story. Keep the narration consistent with them without reciting them; warnings are imminent needs.", parts);
+    }
+    function resetInjectionRecord() {
+      _prevHigh = _lastHigh;
+      _prevLow = _lastLow;
+      _lastHigh = "";
+      _lastLow = "";
+    }
+    function getLastInjections() {
+      if (!_lastHigh && !_lastLow) return "";
+      const parts = [];
+      if (_lastHigh) parts.push(_lastHigh);
+      if (_lastLow) parts.push(_lastLow);
+      return block("gamemaster_injections", "Results and context the game system injected into this turn's story prompt (dice rolls, transactions, action rewrites, notes). Treat as ground truth when reading the exchange.", parts);
+    }
+    function hadCombatThisTurn() {
+      return _lastHigh.includes("<combat_round");
+    }
+    function restoreInjectionRecord(record2) {
+      _lastHigh = typeof record2?.high === "string" ? record2.high : "";
+      _lastLow = typeof record2?.low === "string" ? record2.low : "";
+    }
+    function forTurn(messages, generationType) {
+      const tail = messages.at(-1);
+      if (generationType === "normal" && tail && !tail.is_user && !tail.is_system && !tail.content && !tail.mes && !tail.swipe_id && messages.at(-2)?.is_user) {
+        return messages.slice(0, -1);
+      }
+      return messages;
+    }
+    init_context();
+    var object = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+    function safeField(key3, value) {
+      if (["__proto__", "constructor", "prototype", "avatarFile"].includes(key3)) return void 0;
+      return value;
+    }
+    function encodeCampaign(manager) {
+      return JSON.stringify({
+        format: "lumiverse-game-manager",
+        version: 1,
+        game_manager: { data: manager.data, features: manager.features }
+      }, safeField, 2);
+    }
+    function decodeCampaign(text) {
+      const input2 = text.trimStart();
+      let doc;
+      try {
+        doc = JSON.parse(input2, safeField);
+      } catch {
+        doc = JSON.parse(input2.split("\n", 1)[0], safeField);
+      }
+      if (doc?.format === "lumiverse-game-manager" && doc.version !== 1)
+        throw new Error("Unsupported Game Manager save version.");
+      const game = doc?.chat_metadata?.game_manager ?? doc?.game_manager ?? doc;
+      const data = game?.data;
+      if (!object(data) || !Array.isArray(data.characters))
+        throw new Error("No game_manager.data found. Choose a Game Manager save or a SillyTavern JSONL chat with Game Manager metadata.");
+      for (const key3 of ["characters", "enemies", "roster", "enemyArchive", "sharedResources", "custom", "warnings", "threads"]) {
+        if (data[key3] == null) continue;
+        if (!Array.isArray(data[key3]) || !data[key3].every((item) => object(item) && (item.name == null || typeof item.name === "string")))
+          throw new Error("Invalid campaign section — " + key3);
+      }
+      const sheets = [
+        ...data.characters,
+        ...data.enemies || [],
+        ...data.enemyArchive || [],
+        ...(data.roster || []).map((r) => r.sheet).filter(Boolean)
+      ];
+      for (const c of sheets) {
+        if (!object(c)) throw new Error("Invalid character sheet.");
+        for (const k of ["skills", "attributes", "resources", "passives", "traits", "inventory", "statuses", "aliases"]) {
+          if (c[k] == null) continue;
+          if (!Array.isArray(c[k]) || !c[k].every(k === "aliases" ? (v) => typeof v === "string" : object))
+            throw new Error("Invalid character field — " + k);
+        }
+      }
+      return { data, features: object(game.features) ? game.features : void 0 };
+    }
+    init_confirmModal();
+    init_debug();
+    function bindSaves(host2) {
+      const ctx = getContext();
+      $("#gm_backup").on("click", () => {
+        const json = encodeCampaign(ctx.chatMetadata.game_manager);
+        const a = document.createElement("a");
+        a.download = "game-manager-" + host2.chatId + ".json";
+        a.href = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 3e4);
+      });
+      $("#gm_import_save").on("click", () => $("#gm_save_file")[0].click());
+      $("#gm_save_file").on("change", async function() {
+        const file = this.files?.[0];
+        this.value = "";
+        if (!file) return;
+        try {
+          const manager = decodeCampaign(await file.text());
+          if (!host2.alive()) return;
+          const count2 = manager.data.characters.length;
+          const ok = await confirmAction({
+            title: "Replace this chat’s game?",
+            message: file.name + " contains " + count2 + " party member" + (count2 === 1 ? "" : "s") + ". Import replaces the campaign, its rollback history and game annotations. Your conversation stays intact. Export a backup first if needed.",
+            confirmLabel: " Import game"
+          });
+          if (ok && host2.alive()) await host2.replace(manager);
+        } catch (err) {
+          gmNotify(err.message, "error");
+        }
+      });
+    }
+    var index_default = `<!-- Game Manager templates rendered inside the Lumiverse extension root. -->
+
+<!-- Floating, draggable, resizable game manager window -->
+<div id="gm_floating_window">
+    <div id="gm_window_header">
+        <div id="gm_window_left">
+            <div id="gm_window_title"><i class="fa-solid fa-dice-d20"></i>&nbsp;Game Manager</div>
+            <!-- Post-pass tracker indicator: shown while the agent pass runs. -->
+            <div id="gm_agent_busy" style="display:none;" title="Game state tracker is running"><i class="fa-solid fa-compass"></i><span>Processing...</span></div>
+            <!-- Rerun lives on the LEFT, away from the edit toggle — the two
+                 were adjacent and misclicks kept triggering agent passes. -->
+            <div id="gm_btn_rerun" class="gm_window_btn" style="display:none;" title="Rerun agent pass"><i class="fa-solid fa-rotate-right"></i></div>
+        </div>
+        <div id="gm_window_actions">
+            <!-- Per-chat mode + feature/tab toggles (ui/chatModeDialog.js). -->
+            <div id="gm_settings_open" class="gm_window_btn" title="Settings and models"><i class="fa-solid fa-gear"></i></div>
+            <div id="gm_btn_mode" class="gm_window_btn" title="Chat mode — features and tabs for this chat"><i class="fa-solid fa-sliders"></i></div>
+            <!-- Master on/off switch (mirrors the Enabled checkbox in settings). -->
+            <div id="gm_btn_power" class="gm_window_btn" title="Extension on/off"><i class="fa-solid fa-power-off"></i></div>
+            <div id="gm_btn_edit" class="gm_window_btn" title="Edit mode"><i class="fa-solid fa-pen"></i></div>
+            <div id="gm_btn_close" class="gm_window_btn"><i class="fa-solid fa-xmark"></i></div>
+        </div>
+    </div>
+    <div id="gm_window_body">
+        <div id="gm_warning_strip"></div>
+        <div id="gm_tab_bar" class="gm_tab_bar"></div>
+        <div id="gm_tab_content"></div>
+        <div id="gm_controls">
+            <label title="Automatically add missing Game Manager context to story prompts in all chats">
+                <input type="checkbox" id="gm_auto_inject" role="switch" /> Auto-inject
+            </label>
+            <div id="gm_tools"><span id="gm_tools_anchor"></span></div>
+            <button type="button" id="gm_panel_models"><i class="fa-solid fa-sliders"></i> Models</button>
+        </div>
+    </div>
+</div>
+
+<!-- Extension settings drawer -->
+<div id="gm_settings_block" class="gm_settings">
+    <div class="inline-drawer">
+        <div class="inline-drawer-toggle inline-drawer-header">
+            <b>Game Manager settings</b>
+            <div class="inline-drawer-icon fa-solid fa-circle-chevron-down down"></div>
+        </div>
+        <div class="inline-drawer-content">
+            <div class="gm_settings_warning">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+                <span>Automatic tracking makes extra model requests and may incur charges.</span>
+            </div>
+            <button id="gm_choose_models" type="button" class="menu_button" title="Assign a saved Lumiverse connection to each AI task">
+                <i class="fa-solid fa-sliders"></i> Models by feature
+            </button>
+            <hr class="sysHR" />
+
+            <label class="checkbox_label" for="gm_setting_enabled" title="Master switch for every Gamemaster feature">
+                <input id="gm_setting_enabled" type="checkbox" />
+                <span>Enabled</span>
+            </label>
+            <label class="checkbox_label" for="gm_setting_auto_inject" title="Leave this off to control placement with preset macros only.">
+                <input id="gm_setting_auto_inject" type="checkbox" />
+                <span>Auto-inject missing prompt blocks</span>
+            </label>
+            <label class="checkbox_label" for="gm_setting_bubble_btn" title="Mobile-friendly floating bubble that opens/closes the panel. Tapping elsewhere fades it into a ghost.">
+                <input id="gm_setting_bubble_btn" type="checkbox" />
+                <span>Floating Game Manager bubble</span>
+            </label>
+
+            <hr class="sysHR" />
+
+            <div class="gm_settings_sep">Current game</div>
+            <div class="gm_preset_row">
+                <button type="button" class="menu_button" id="gm_backup"><i class="fa-solid fa-download"></i>Export save</button>
+                <button type="button" class="menu_button" id="gm_import_save"><i class="fa-solid fa-upload"></i>Import save</button>
+                <input id="gm_save_file" type="file" accept=".json,.jsonl" hidden />
+            </div>
+            <div class="gm_port_help">Import a Game Manager save or a SillyTavern JSONL chat. Only the current game and per-chat rules transfer.</div>
+            <div class="gm_settings_sep">Character &amp; Scenario Presets</div>
+
+            <!-- Presets + panel actions, right under the master switches. -->
+            <div class="gm_preset_row">
+                <select id="gm_preset_select"></select>
+                <div id="gm_preset_save" class="menu_button menu_button_icon" title="Save current state as a preset"><i class="fa-solid fa-floppy-disk"></i></div>
+                <div id="gm_preset_load" class="menu_button menu_button_icon" title="Load preset (shared resources + character template)"><i class="fa-solid fa-folder-open"></i></div>
+                <div id="gm_preset_delete" class="menu_button menu_button_icon" title="Delete preset"><i class="fa-solid fa-trash"></i></div>
+            </div>
+            <div class="gm_preset_row">
+                <div id="gm_open_panel" class="menu_button"><i class="fa-solid fa-window-restore"></i>&nbsp;Open Panel</div>
+                <div id="gm_reset_panel" class="menu_button" title="Reset the panel and the bubble button to their default positions"><i class="fa-solid fa-arrows-rotate"></i>&nbsp;Reset Panel</div>
+                <div id="gm_custom_instructions" class="menu_button" title="Standing instructions injected into the pre-pass and post-pass LLM contexts"><i class="fa-solid fa-scroll"></i>&nbsp;Custom instructions</div>
+            </div>
+
+            <hr class="sysHR" />
+
+            <div class="inline-drawer gm_cat_drawer">
+                <div class="inline-drawer-toggle inline-drawer-header">
+                    <b>LLM</b>
+                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
+                </div>
+                <div class="inline-drawer-content">
+                    <div class="gm_settings_grid">
+                        <label class="checkbox_label" for="gm_setting_pre_pass" title="An LLM judges every action (rolls, transactions, warnings) instead of keyword matching">
+                            <input id="gm_setting_pre_pass" type="checkbox" />
+                            <span>Pre-pass router</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_router_heat" title="Lets the router sleep through calm scenes: a fire/snowflake button in the Game Manager footer, and the GM can put it to sleep or wake it. Off = the router judges every action (no button)">
+                            <input id="gm_setting_router_heat" type="checkbox" />
+                            <span>Router heat (sleep when calm)</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_feat_wizard" title="One-button LLM setup of party, roster and resources from a scenario description">
+                            <input id="gm_setting_feat_wizard" type="checkbox" />
+                            <span>Setup Wizard</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_feat_char_creator" title="Add Character modal: instant copy from an existing character or preset, or an LLM-generated sheet with review">
+                            <input id="gm_setting_feat_char_creator" type="checkbox" />
+                            <span>Character Creator</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_spawn_review" title="When the tracker detects a new character or enemy, queue a review chip instead of auto-creating a minimal sheet — clicking it generates the full sheet and opens the review page. Requires Character Creator + Agentic updates.">
+                            <input id="gm_setting_spawn_review" type="checkbox" />
+                            <span>Spawn review</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_dyn_enemies" title="Dynamic enemy creation: when the tracker detects a NEW enemy, its full sheet is generated and injected automatically — no review popup. Requires Spawn review + Enemies.">
+                            <input id="gm_setting_dyn_enemies" type="checkbox" />
+                            <span>Dyn Enemy Creation</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_deep_context" title="Send character card, persona, author's note and activated World Info to the extension's LLMs. Higher token cost.">
+                            <input id="gm_setting_deep_context" type="checkbox" />
+                            <span>Deep context</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_deep_context_engines" title="Deep context for the specialist engines only (dice rolls + transactions). Higher token cost per roll/spend check.">
+                            <input id="gm_setting_deep_context_engines" type="checkbox" />
+                            <span>Deep Context for Engines</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_auto_update" title="Post-pass: an LLM analyses each exchange and applies tool-tag state changes">
+                            <input id="gm_setting_auto_update" type="checkbox" />
+                            <span>Agentic updates</span>
+                        </label>
+                    </div>
+                    <div class="gm_field gm_field_inline gm_player_row">
+                        <label for="gm_setting_player_label" title="Player name — the name used for YOUR lines in the game engines' prompts (dice rolls, combat, state tracker...). Leave empty to use your current Lumiverse persona name.">Player name</label>
+                        <input id="gm_setting_player_label" class="gm_input" type="text" placeholder="(persona name)" maxlength="60" autocomplete="off" spellcheck="false" title="Player name — the name used for YOUR lines in the game engines' prompts (dice rolls, combat, state tracker...). Leave empty to use your current Lumiverse persona name." />
+                    </div>
+                    <div class="gm_field gm_field_inline gm_player_row">
+                        <label for="gm_setting_char_label" title="Character name — the name used for the AI's lines in the game engines' prompts (dice rolls, combat, state tracker...). Leave empty to use the message's own character name.">Character name</label>
+                        <input id="gm_setting_char_label" class="gm_input" type="text" placeholder="(character name)" maxlength="60" autocomplete="off" spellcheck="false" title="Character name — the name used for the AI's lines in the game engines' prompts (dice rolls, combat, state tracker...). Leave empty to use the message's own character name." />
+                    </div>
+                </div>
+            </div>
+
+            <div class="inline-drawer gm_cat_drawer">
+                <div class="inline-drawer-toggle inline-drawer-header">
+                    <b>Features</b>
+                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
+                </div>
+                <div class="inline-drawer-content">
+                    <div class="gm_field gm_field_inline gm_mode_row">
+                        <label for="gm_setting_default_mode" title="Mode every chat starts with until you pick one for it in the window (sliders button). 'Custom' uses the toggles below.">Default mode</label>
+                        <select id="gm_setting_default_mode" class="text_pole"></select>
+                    </div>
+                    <small class="gm_feat_hint">Global defaults. Each chat picks its own mode and toggles from the window's <i class="fa-solid fa-sliders"></i> button.</small>
+                    <div class="gm_settings_subhead">Game features</div>
+                    <div class="gm_settings_grid">
+                        <label class="checkbox_label" for="gm_setting_feat_warnings" title="AI notes on imminent needs (e.g. food running out) — panel strip + low-priority injection">
+                            <input id="gm_setting_feat_warnings" type="checkbox" />
+                            <span>Warnings</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_feat_dice" title="Dice rolls with animated tier bubbles on uncertain actions">
+                            <input id="gm_setting_feat_dice" type="checkbox" />
+                            <span>Dice rolls</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_feat_transactions" title="Fair-use checks when spending shared resources (money, food...)">
+                            <input id="gm_setting_feat_transactions" type="checkbox" />
+                            <span>Transactions</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_feat_enemies" title="Context-based enemies: AI-tracked sheets, archived when irrelevant, restored on return. Hidden entirely when unused.">
+                            <input id="gm_setting_feat_enemies" type="checkbox" />
+                            <span>Enemies</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_feat_rewrite" title="The pre-pass clarifies vague or contradictory actions: a highlighted tag appears on the message and the story engine receives the clarified intent">
+                            <input id="gm_setting_feat_rewrite" type="checkbox" />
+                            <span>Action rewrite</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_feat_skill_suggest" title="The pre-pass may suggest a tracked skill that clearly fits the action; the story engine is told to narrate its use (the cooldown is applied by the tracker afterwards). Requires Pre-Pass Router.">
+                            <input id="gm_setting_feat_skill_suggest" type="checkbox" />
+                            <span>Skill suggestions</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_feat_progression" title="EXP, levels and skill points. The post-pass grants EXP via <grant_exp>; the code computes level-ups. The curve is configured per scenario (Setup Wizard or the party header button).">
+                            <input id="gm_setting_feat_progression" type="checkbox" />
+                            <span>Progression</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_feat_skill_tree" title="Per-character skill trees: LLM-generated 6-tier segments unlocked with skill points. Requires Progression.">
+                            <input id="gm_setting_feat_skill_tree" type="checkbox" />
+                            <span>Skill Trees</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_feat_combat" title="Combat Mode (Text): when the pre-pass judges the action engages enemies, an opposed resolution runs — ALLY AI (uncommanded party members), ENEMY AI (blind to the player's action), a clash pass pairing both sides, and per-group dice shown side by side. Requires Enemies.">
+                            <input id="gm_setting_feat_combat" type="checkbox" />
+                            <span>Combat Mode</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_feat_ally_ai" title="ALLY AI: when the player didn't command every party member, friendly actions are invented for the rest. Requires Combat Mode.">
+                            <input id="gm_setting_feat_ally_ai" type="checkbox" />
+                            <span>Ally AI</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_feat_death" title="Permadeath: the post-pass is directed to be realistic about lethal damage and may kill characters via <deaths>. Dead characters stop acting and can only be revived manually (edit mode).">
+                            <input id="gm_setting_feat_death" type="checkbox" />
+                            <span>Permadeath</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_feat_roster_rotation" title="Roster rotation: the post-pass tracker moves party characters who are no longer in the scene with your character to the roster (full sheet kept) and brings benched characters with a sheet back when they rejoin, up to the party cap. Pinned characters and your persona's character never leave.">
+                            <input id="gm_setting_feat_roster_rotation" type="checkbox" />
+                            <span>Roster rotation</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_feat_wi_ordering" title="Activate party lore: while a character is in the party, their World Info entry (title or key = their name, first/last name or alias) is forced for this turn within Lumiverse’s budget. Global and character lorebooks only (chat and persona books untouched). Lasts one generation: your lorebook is never edited.">
+                            <input id="gm_setting_feat_wi_ordering" type="checkbox" />
+                            <span>Activate party lore</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_feat_bonds" title="Bonds: where each NPC stands with the player — a stage (Stranger … Best friend, Crush, Wary, Hostile) and the open threads between them. The chat's bars (Trust, Affection...) move only through threads the post-pass reports and gate each stage. On by default in the Romance and Slice of life modes.">
+                            <input id="gm_setting_feat_bonds" type="checkbox" />
+                            <span>Bonds</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_feat_chrono" title="Time: the post-pass keeps a world clock (set once, then only elapsed time), the player's daily schedule (optionally the whole party's) and the plans made in the story (a dinner on Sunday, a meeting at dawn). The clock goes in the high-priority macro, the day's schedule and the next 7 days of plans in the low-priority one.">
+                            <input id="gm_setting_feat_chrono" type="checkbox" />
+                            <span>Time (clock, schedules, plans)</span>
+                        </label>
+                    </div>
+                    <div class="gm_settings_subhead" title="A hidden tab is not tracked: the AI no longer sees or changes that part of the sheets for this chat (the data is kept).">Tabs</div>
+                    <div class="gm_settings_grid">
+                        <label class="checkbox_label" for="gm_setting_tab_inventory"><input id="gm_setting_tab_inventory" type="checkbox" /><span>Inventory</span></label>
+                        <label class="checkbox_label" for="gm_setting_tab_skills"><input id="gm_setting_tab_skills" type="checkbox" /><span>Skills</span></label>
+                        <label class="checkbox_label" for="gm_setting_tab_passives"><input id="gm_setting_tab_passives" type="checkbox" /><span>Passives</span></label>
+                        <label class="checkbox_label" for="gm_setting_tab_statuses"><input id="gm_setting_tab_statuses" type="checkbox" /><span>Statuses</span></label>
+                        <label class="checkbox_label" for="gm_setting_tab_shared"><input id="gm_setting_tab_shared" type="checkbox" /><span>Resource Manager</span></label>
+                        <label class="checkbox_label" for="gm_setting_tab_custom"><input id="gm_setting_tab_custom" type="checkbox" /><span>Custom</span></label>
+                    </div>
+                    <div class="gm_settings_subhead" title="These apply to every chat.">Engine (all chats)</div>
+                    <div class="gm_settings_grid">
+                        <label class="checkbox_label" for="gm_setting_feat_injection" title="Inject state via {{gamemaster-low-priority}} / {{gamemaster-high-priority}}">
+                            <input id="gm_setting_feat_injection" type="checkbox" />
+                            <span>Injection</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_cache_first" title="Cache-first: {{gamemaster-low-priority}} only carries persistent state (warnings, always-inject entries, brief) so the prompt prefix stays cached. Per-turn readouts and enemy state move into {{gamemaster-high-priority}}.">
+                            <input id="gm_setting_cache_first" type="checkbox" />
+                            <span>Cache-first injection</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_rich_clash" title="Rich clash UI: face-off titles with a VS pill, party/enemy role chips and a VS badge between opposing sides in the combat bubble. Off = simple layout.">
+                            <input id="gm_setting_rich_clash" type="checkbox" />
+                            <span>Rich Clash UI</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_combat_legacy" title="Runs the old combat pipeline (ally AI + enemy AI + clash resolver) where the tracker reads damage from the narration. Off = combat rounds commit their effects (damage, costs, knockouts) before the story is written, so the narration always matches the round.">
+                            <input id="gm_setting_combat_legacy" type="checkbox" />
+                            <span>Legacy combat</span>
+                        </label>
+                    </div>
+                    <div class="gm_field gm_field_inline gm_mode_row">
+                        <label for="gm_setting_contest_preset" title="How combat rounds are rolled when Legacy combat is off. Universal: the oracle sets each group's odds, one weighted pick. Heroic: d20 + modifier vs DC (the oracle reads the sheets for the numbers), initiative rolled once, escalation (+1 to party rolls per round), crit/fumble statuses and a momentum meter that buys a reroll. Gritty: dice pools, a harm ladder instead of numbers, advantage and enemy morale. Story-first: only the party rolls (2d6 bands), no opposition call, side clocks. Tactical: tempo timeline, step dice, range bands, combo chains and weakness breaks. Duelist: Strike/Feint/Guard stances, step dice, harm ladder, momentum and exploding dice.">Combat rules</label>
+                        <select id="gm_setting_contest_preset" class="text_pole"></select>
+                    </div>
+                    <div class="gm_settings_grid">
+                        <label class="checkbox_label" for="gm_setting_deterministic_clashes" title="Legacy combat only. NOT RECOMMENDED: the clash resolver commits sheet-derived damage expressions, resource costs and status effects into the tier outcome lines aiming to help the post-pass agent. This is overkill and may actually make things worse.">
+                            <input id="gm_setting_deterministic_clashes" type="checkbox" />
+                            <span>Deterministic Clashes</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_roll_attachment" title="Render roll and combat results as file-style attachment chips under the player's message. Off = nothing is attached.">
+                            <input id="gm_setting_roll_attachment" type="checkbox" />
+                            <span>Roll attachments</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_value_guidelines" title="Inject the shared NUMERIC VALUE GUIDELINES into the engine prompts (tracker, combat engines, pre-pass): arithmetic values (15-9+2) and true-RNG dice (1d20, 8/1d2 chance triggers). Off = engines keep their own instructions; parsing still works.">
+                            <input id="gm_setting_value_guidelines" type="checkbox" />
+                            <span>Advanced Calculations</span>
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            <div class="inline-drawer gm_cat_drawer">
+                <div class="inline-drawer-toggle inline-drawer-header">
+                    <b>Interface</b>
+                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
+                </div>
+                <div class="inline-drawer-content">
+                    <div class="gm_settings_grid">
+                        <label class="checkbox_label" for="gm_setting_open_panel">
+                            <input id="gm_setting_open_panel" type="checkbox" />
+                            <span>Open on startup</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_debug_mode">
+                            <input id="gm_setting_debug_mode" type="checkbox" />
+                            <span>Debug logging</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_hotbar" title="Action hotbar above the chat input bar: Skills/Items pills open per-character drawers with entry details and a shortcut to Game Manager actions.">
+                            <input id="gm_setting_hotbar" type="checkbox" />
+                            <span>Action Hotbar</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_quick_button" title="The bolt button in the Game Manager footer that toggles quick battle (fight rounds without a story reply). Hiding it also leaves quick battle as it is in each chat.">
+                            <input id="gm_setting_quick_button" type="checkbox" />
+                            <span>Quick battle button</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_router_button" title="The fire/snowflake button in the Game Manager footer for router heat. Hidden, the GM still puts the router to sleep and wakes it.">
+                            <input id="gm_setting_router_button" type="checkbox" />
+                            <span>Router heat button</span>
+                        </label>
+                    </div>
+                    <div class="gm_field gm_field_inline">
+                        <label for="gm_setting_bg_opacity">Opacity</label>
+                        <input id="gm_setting_bg_opacity" type="range" min="10" max="100" step="5" />
+                        <span id="gm_bg_opacity_value"></span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="inline-drawer gm_cat_drawer">
+                <div class="inline-drawer-toggle inline-drawer-header">
+                    <b>Notifications</b>
+                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
+                </div>
+                <div class="inline-drawer-content">
+                    <div class="gm_settings_grid">
+                        <label class="checkbox_label" for="gm_setting_notify" title="Master switch: game-state events pop up in the status bubble above the input bar. Suppressed while edit mode is on.">
+                            <input id="gm_setting_notify" type="checkbox" />
+                            <span>Notifications</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_notify_stats" title="Notify when a resource or attribute changes (HP -12, STR +1...) or a free-text detail / custom entry is rewritten (Clothing: old → new)">
+                            <input id="gm_setting_notify_stats" type="checkbox" />
+                            <span>Stats, resources & details</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_notify_items" title="Notify when items are gained or lost">
+                            <input id="gm_setting_notify_items" type="checkbox" />
+                            <span>Items</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_notify_skills" title="Notify when a skill is used (cooldown starts) or earned (skill tree unlocks, grants)">
+                            <input id="gm_setting_notify_skills" type="checkbox" />
+                            <span>Skills used / earned</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_notify_progression" title="Notify on EXP grants and level-ups (with skill points awarded)">
+                            <input id="gm_setting_notify_progression" type="checkbox" />
+                            <span>EXP & level-ups</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_notify_states" title="Notify on deaths, knockouts, recoveries and status effects">
+                            <input id="gm_setting_notify_states" type="checkbox" />
+                            <span>States & statuses</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_notify_dice" title="Notify when the engine rolls true random dice from LLM-reported values (Dice Rolled 1d20 → result)">
+                            <input id="gm_setting_notify_dice" type="checkbox" />
+                            <span>Dice rolls</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_notify_enemies" title="Also notify for enemy sheets (HP changes, skill use...). Off by default to avoid combat spam.">
+                            <input id="gm_setting_notify_enemies" type="checkbox" />
+                            <span>Include enemies</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_notify_bonds" title="Notify on bond changes: threads opened, updated, resolved or settled, and stage moves">
+                            <input id="gm_setting_notify_bonds" type="checkbox" />
+                            <span>Bonds</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_notify_chrono" title="Notify on time events: a new day, time skips of an hour or more, plans added, moved, kept, missed or cancelled">
+                            <input id="gm_setting_notify_chrono" type="checkbox" />
+                            <span>Time</span>
+                        </label>
+                        <label class="checkbox_label" for="gm_setting_notify_attach" title="Also log the post-pass notifications under the AI message that caused them (a collapsible line, kept per swipe and saved with the chat)">
+                            <input id="gm_setting_notify_attach" type="checkbox" />
+                            <span>Attach to message</span>
+                        </label>
+                    </div>
+                </div>
+            </div>
+
+            <div class="inline-drawer gm_cat_drawer">
+                <div class="inline-drawer-toggle inline-drawer-header">
+                    <b>Sounds</b>
+                    <div class="inline-drawer-icon fa-solid fa-circle-chevron-down"></div>
+                </div>
+                <div class="inline-drawer-content">
+                    <div class="gm_settings_grid">
+                        <label class="checkbox_label" for="gm_setting_sound" title="Synthesized dice sounds (Web Audio, no assets): a tumbling roll while the dice/combat bubbles animate, and a distinct jingle per outcome — Critical Failure, Failure, Success, Critical Success.">
+                            <input id="gm_setting_sound" type="checkbox" />
+                            <span>Dice sounds</span>
+                        </label>
+                    </div>
+                    <div class="gm_field gm_field_inline">
+                        <label for="gm_setting_sound_volume">Volume</label>
+                        <input id="gm_setting_sound_volume" type="range" min="0" max="100" step="5" />
+                        <span id="gm_sound_volume_value"></span>
+                    </div>
+                    <div class="gm_field gm_field_inline">
+                        <label for="gm_setting_roll_duration" title="How long the dice roll animation (tier sweep + tumble sound) lasts. A random ±0.2s variation is added per roll so repeats don't feel mechanical.">Rolling time</label>
+                        <input id="gm_setting_roll_duration" type="range" min="500" max="5000" step="100" />
+                        <span id="gm_roll_duration_value"></span>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+</div>
+`;
+    init_context();
+    init_context();
+    init_context();
+    var defaultPresets = [
+      {
+        name: "Default Preset",
+        characterTemplate: {
+          resources: [
+            { name: "Health", value: 100, min: 0, max: "100+(Level*10)" },
+            { name: "Mana", value: 50, min: 0, max: 50 },
+            { name: "Stamina", value: 30, min: 0, max: 30 },
+            { name: "Sanity", value: 80, min: 0, max: 100 },
+            { name: "Stress", value: 20, min: 0, max: 100 },
+            { name: "Ammo", value: 24, min: 0, max: 36 }
+          ],
+          attributes: [
+            { name: "Strength", value: 5 },
+            { name: "Fortitude", value: 5 },
+            { name: "Dexterity", value: 5 },
+            { name: "Charisma", value: 5 }
+          ],
+          inventory: [],
+          skills: [],
+          passives: []
+        },
+        sharedResources: [
+          { name: "Dinheiro", qty: 0, description: "Party money." },
+          { name: "Expendable", qty: 0, description: "Party expendable supplies." }
+        ]
+      }
+    ];
+    init_constants();
+    init_stateManager();
+    init_features();
     var CLASH_STAKES_FALLBACK = "Health";
     function clashStakes(ctx, sheet) {
       const name = String(ctx?.opts?.stakes || CLASH_STAKES_FALLBACK);
@@ -13969,13 +15448,13 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
       for (const [tag, re] of CRIT_TAGS) if (re.test(text)) return tag;
       return "melee";
     }
-    function critTarget(group, effects) {
+    function critTarget(group, effects2) {
       const actor = group.sides[0].actor;
       const key3 = contestKey(actor);
-      const hit = (effects || []).find((e) => contestKey(e.by || actor) === key3 && contestKey(e.target) !== key3 && (e.kind === "resource" || e.kind === "status"));
+      const hit = (effects2 || []).find((e) => contestKey(e.by || actor) === key3 && contestKey(e.target) !== key3 && (e.kind === "resource" || e.kind === "status"));
       return hit?.target || group.sides[1]?.actor || "";
     }
-    function critBeforeApply(ctx, group, outcome, effects) {
+    function critBeforeApply(ctx, group, outcome, effects2) {
       const key3 = outcome?.key;
       if (key3 !== "crit" && key3 !== "fumble") return;
       const first = group?.sides?.[0];
@@ -13984,9 +15463,9 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
       const tag = critTag(first.action);
       const entry = tables[tag]?.[key3];
       if (!entry?.status) return;
-      const target = key3 === "crit" ? critTarget(group, effects) : first.actor;
+      const target = key3 === "crit" ? critTarget(group, effects2) : first.actor;
       if (!target) return;
-      effects.push({ kind: "status", by: first.actor, target, name: entry.status, modifiers: entry.modifiers || "", turns: 1 });
+      effects2.push({ kind: "status", by: first.actor, target, name: entry.status, modifiers: entry.modifiers || "", turns: 1 });
     }
     var mutCritEffects = {
       id: "mut.crit_effects",
@@ -14495,7 +15974,7 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
       if (key3 === "graze") return Math.max(1, base - 1);
       return 0;
     }
-    function spurtBeforeApply(ctx, group, outcome, effects, notes) {
+    function spurtBeforeApply(ctx, group, outcome, effects2, notes) {
       if (!outcome || racePhase(ctx) !== "final stretch") return;
       const meters = ctx.contest.meters = ctx.contest.meters && typeof ctx.contest.meters === "object" ? ctx.contest.meters : {};
       const spent = meters.spurts = meters.spurts && typeof meters.spurts === "object" ? meters.spurts : {};
@@ -14520,9 +15999,9 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
         const tier = i === 0 ? outcome.key : SPURT_FLIP[outcome.key];
         const bonus = spurtBonus(ratio, tier);
         const name = found?.sheet?.name || sd.actor;
-        if (bonus) effects.push({ kind: "track", by: name, target: name, name: "progress", delta: `+${bonus}` });
-        if (st) effects.push({ kind: "resource", by: name, target: name, name: st.name, value: String(Number.isFinite(+st.min) ? +st.min : 0) });
-        if (found && !found.sheet.pseudo) effects.push({ kind: "status", by: name, target: name, name: "Exhausted", modifiers: "Pace -2", effect: "until the race ends" });
+        if (bonus) effects2.push({ kind: "track", by: name, target: name, name: "progress", delta: `+${bonus}` });
+        if (st) effects2.push({ kind: "resource", by: name, target: name, name: st.name, value: String(Number.isFinite(+st.min) ? +st.min : 0) });
+        if (found && !found.sheet.pseudo) effects2.push({ kind: "status", by: name, target: name, name: "Exhausted", modifiers: "Pace -2", effect: "until the race ends" });
         notes?.push(bonus ? `${name} sprints: +${bonus} progress` : `${name} sprints but gains nothing`);
       });
     }
@@ -14584,19 +16063,19 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
       const [lo, hi] = JUDGE_BANDS[key3] || JUDGE_BANDS.graze;
       return Array.from({ length: count2 }, () => lo + rollDie(rng, hi - lo + 1) - 1);
     }
-    function judgesBeforeApply(ctx, group, outcome, effects, notes) {
+    function judgesBeforeApply(ctx, group, outcome, effects2, notes) {
       if (!outcome) return;
       const count2 = judgesCount(ctx);
       (group?.sides || []).forEach((sd, i) => {
         const key3 = contestKey(sd.actor);
         const name = ctx.ops.sheet(sd.actor)?.sheet?.name || sd.actor;
-        for (let k = effects.length - 1; k >= 0; k--) {
-          const e = effects[k];
-          if (e.kind === "track" && contestKey(e.name) === "score" && contestKey(e.target) === key3) effects.splice(k, 1);
+        for (let k = effects2.length - 1; k >= 0; k--) {
+          const e = effects2[k];
+          if (e.kind === "track" && contestKey(e.name) === "score" && contestKey(e.target) === key3) effects2.splice(k, 1);
         }
         const marks = judgeMarks(ctx.rng, i === 0 ? outcome.key : JUDGE_FLIP[outcome.key], count2);
         const score = Math.round(marks.reduce((a, b) => a + b, 0) / marks.length);
-        effects.push({ kind: "track", by: name, target: name, name: "score", delta: `+${score}` });
+        effects2.push({ kind: "track", by: name, target: name, name: "score", delta: `+${score}` });
         notes?.push(`Judges ${name}: ${marks.join(" · ")}`);
       });
     }
@@ -15483,11 +16962,11 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
       const b = breakMeters(ctx).broken[contestKey(name)];
       return Number.isFinite(b) && b < breakRound(ctx);
     }
-    function breakBeforeApply(ctx, group, outcome, effects, notes) {
+    function breakBeforeApply(ctx, group, outcome, effects2, notes) {
       (group?.sides || []).forEach((sd, i) => {
         if (!breakIsBroken(ctx, sd.actor)) return;
         const key3 = contestKey(sd.actor);
-        for (let j = effects.length - 1; j >= 0; j--) if (contestKey(effects[j].by) === key3) effects.splice(j, 1);
+        for (let j = effects2.length - 1; j >= 0; j--) if (contestKey(effects2[j].by) === key3) effects2.splice(j, 1);
         notes.push(`${sd.actor}'s guard is broken: this action is lost`);
         const tier = (group.tiers || [])[outcome?.tierIndex];
         if (i === 0 && tier) tier.outcome = `${sd.actor} reels, broken, and cannot act.`;
@@ -15702,10 +17181,10 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
     function rangeWord(r) {
       return r === null ? "unset" : RANGE_WORDS[r];
     }
-    function rangeIsMelee(action, actor, effects) {
+    function rangeIsMelee(action, actor, effects2) {
       if (critTag(action) !== "melee") return false;
       const me = contestKey(actor);
-      return !effects.some((e) => e.kind === "resource" && contestKey(e.target) === me && RANGE_AMMO_RE.test(String(e.name || "")));
+      return !effects2.some((e) => e.kind === "resource" && contestKey(e.target) === me && RANGE_AMMO_RE.test(String(e.name || "")));
     }
     var RANGE_CLOSE_RE = /\b(advanc\w*|close in|close the distance|charg\w*|rush\w*|approach\w*|step in|lunge\w*|leap at)\b/i;
     var RANGE_BACK_RE = /\b(retreat\w*|back away|back off|fall back|disengag\w*|withdraw\w*|step back|kite|kiting)\b/i;
@@ -15723,47 +17202,47 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
       const v = Number(raw);
       return raw !== void 0 && raw !== null && Number.isFinite(v) ? Math.max(0, Math.min(2, Math.trunc(v))) : rangeStart(ctx);
     }
-    function rangeEnemy(ctx, group, effects) {
+    function rangeEnemy(ctx, group, effects2) {
       const first = group.sides[0];
       if (contestSide(ctx, first.actor) === "enemy") return first.actor;
       const b = group.sides[1];
       if (b && contestSide(ctx, b.actor) === "enemy") return b.actor;
-      const hit = effects.find((e) => contestKey(e.by) === contestKey(first.actor) && contestSide(ctx, e.target) === "enemy");
+      const hit = effects2.find((e) => contestKey(e.by) === contestKey(first.actor) && contestSide(ctx, e.target) === "enemy");
       return hit?.target || null;
     }
-    function rangeBeforeApply(ctx, group, outcome, effects, notes) {
+    function rangeBeforeApply(ctx, group, outcome, effects2, notes) {
       const first = group?.sides?.[0];
       if (!first) return;
-      const enemy = rangeEnemy(ctx, group, effects);
+      const enemy = rangeEnemy(ctx, group, effects2);
       if (!enemy) return;
       const r = rangeOf(ctx, enemy);
       const action = String(first.action || "");
       const enemyKey = contestKey(enemy);
-      const oracleMoved = effects.some((e) => e.kind === "track" && contestKey(e.name) === "range" && contestKey(e.target) === enemyKey);
+      const oracleMoved = effects2.some((e) => e.kind === "track" && contestKey(e.name) === "range" && contestKey(e.target) === enemyKey);
       const move = (to, line2) => {
-        if (!oracleMoved) effects.push({ kind: "track", by: first.actor, target: enemy, name: "range", value: String(to) });
+        if (!oracleMoved) effects2.push({ kind: "track", by: first.actor, target: enemy, name: "range", value: String(to) });
         const tier = (group.tiers || [])[outcome?.tierIndex];
         if (line2 && tier) tier.outcome = line2;
       };
       const mine = contestKey(first.actor);
       const mySide = contestSide(ctx, first.actor);
       const isBlow = (e) => contestKey(e.by) === mine && (e.kind === "resource" || e.kind === "status") && contestSide(ctx, e.target) && contestSide(ctx, e.target) !== mySide;
-      const melee = rangeIsMelee(action, first.actor, effects);
+      const melee = rangeIsMelee(action, first.actor, effects2);
       if (RANGE_BACK_RE.test(action)) {
         if (r === null || r < 2) move(r === null ? 2 : r + 1, "");
         return;
       }
       if (r === 0) return;
       if (r === null) {
-        if (melee && effects.some(isBlow) || RANGE_CLOSE_RE.test(action)) move(0, "");
+        if (melee && effects2.some(isBlow) || RANGE_CLOSE_RE.test(action)) move(0, "");
         return;
       }
       if (RANGE_CHARGE_RE.test(action) && r === 1) {
         move(0, "");
         return;
       }
-      if (melee && effects.some(isBlow)) {
-        for (let i = effects.length - 1; i >= 0; i--) if (isBlow(effects[i])) effects.splice(i, 1);
+      if (melee && effects2.some(isBlow)) {
+        for (let i = effects2.length - 1; i >= 0; i--) if (isBlow(effects2[i])) effects2.splice(i, 1);
         move(r - 1, `${first.actor} closes in${mySide === "enemy" ? "" : ` on ${enemy}`} instead of striking.`);
         return;
       }
@@ -16319,16 +17798,16 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
       // Track completed exchanges automatically.
       debug_mode: false,
       open_panel_on_start: true,
-      feature_bubble_button: false,
+      feature_bubble_button: true,
       // Mobile-friendly floating bubble that toggles the panel (fades into a ghost when unused).
       bubble_pos: { x: null, y: null },
       // Saved bubble position (null = default bottom-right corner).
       feature_hotbar: true,
       // Action hotbar above the input bar: Skills/Items pills with per-character drawers and direct game actions.
       ui_quick_button: true,
-      // Input-bar quick battle button (inject/quickBattle.js).
+      // Footer quick battle button (inject/quickBattle.js).
       ui_router_button: true,
-      // Input-bar router heat button (inject/routerHeat.js; also needs router_heat).
+      // Footer router heat button (inject/routerHeat.js; also needs router_heat).
       // Pre-pass router — LLM judges every fresh action instead of keyword triggers.
       pre_pass: true,
       // Router heat (inject/routerHeat.js): the router may go cold (skip the
@@ -16483,6 +17962,10 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
       extension_settings[extensionName] = extension_settings[extensionName] || {};
       const s = extension_settings[extensionName];
       s.deep_context_filter_by ??= s.deep_context_outlet_mode ? "book" : "outlet";
+      if (!s.floating_launcher) {
+        s.floating_launcher = true;
+        s.feature_bubble_button = true;
+      }
       for (const [key3, value] of Object.entries(defaultSettings)) {
         if (s[key3] === void 0) {
           s[key3] = typeof value === "object" ? structuredClone(value) : value;
@@ -16740,78 +18223,6 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
     init_constants();
     init_debug();
     init_stateManager();
-    function roundEffectsEl(effects) {
-      const box2 = $("<div>").addClass("gm_rc_fx");
-      for (const e of effects || []) {
-        const row = $("<div>").addClass("gm_rc_fx_row");
-        row.append($("<span>").addClass("gm_rc_fx_who").text(e.who));
-        for (const it of e.items || []) {
-          const chip = $("<span>").addClass(`gm_rc_chip gm_rc_${it.tone || "info"}`).text(it.text);
-          if (it.hint) chip.attr("title", it.hint);
-          row.append(chip);
-        }
-        box2.append(row);
-      }
-      return box2;
-    }
-    function roundTagsEl(tags) {
-      const box2 = $("<div>").addClass("gm_rc_tags");
-      for (const t of tags || []) box2.append($("<span>").addClass("gm_rc_tag").text(t));
-      return box2;
-    }
-    function roundRollEl(card, icon) {
-      if (!card.roll && !card.math) return $();
-      const line2 = $("<div>").addClass("gm_rc_roll");
-      line2.append($("<i>").addClass(`fa-solid ${icon || "fa-dice"}`), $("<span>").text(card.roll ? capitalize(card.roll) : card.math));
-      if (card.math && card.roll) line2.attr("title", `Dice math: ${card.math}`);
-      return line2;
-    }
-    function capitalize(s) {
-      const t = String(s || "");
-      return t ? t[0].toUpperCase() + t.slice(1) : t;
-    }
-    function roundCardEl(card, { icon = "" } = {}) {
-      const el = $("<div>").addClass(`gm_rc gm_rc_tone_${card.tone || "none"}`);
-      const head = $("<div>").addClass("gm_rc_head");
-      const badge = $("<span>").addClass("gm_rc_badge").text(card.result || "—");
-      if (card.meaning) badge.attr("title", card.meaning);
-      const who = $("<span>").addClass("gm_rc_who").append($("<b>").text(card.who));
-      if (card.target) who.append($("<span>").addClass("gm_rc_arrow").text(" → "), $("<b>").text(card.target));
-      head.append(badge, who);
-      el.append(head);
-      if (card.move) {
-        const move = $("<div>").addClass("gm_rc_move").text(card.move);
-        if (card.against) move.append($("<span>").addClass("gm_rc_against").text(` (${card.target || "they"} used ${card.against})`));
-        if (card.moveHint) move.attr("title", card.moveHint);
-        el.append(move);
-      }
-      if (card.meaning && card.tone === "mixed") el.append($("<div>").addClass("gm_rc_meaning").text(card.meaning));
-      if (card.story) el.append($("<div>").addClass("gm_rc_story").text(card.story));
-      el.append(roundRollEl(card, icon));
-      if ((card.effects || []).length) el.append(roundEffectsEl(card.effects));
-      if ((card.tags || []).length) el.append(roundTagsEl(card.tags));
-      return el;
-    }
-    function roundCardsEl(model, { icon = "", title = "" } = {}) {
-      const box2 = $("<div>").addClass("gm_rc_round");
-      if (title) box2.append($("<div>").addClass("gm_rc_title").text(title));
-      if ((model?.order || []).length > 1) {
-        const order = $("<div>").addClass("gm_rc_order").append($("<span>").addClass("gm_rc_order_label").text("Turn order"));
-        model.order.forEach((name, i) => {
-          if (i) order.append($("<span>").addClass("gm_rc_arrow").text("→"));
-          order.append($("<span>").addClass("gm_rc_pill").text(name));
-        });
-        box2.append(order);
-      }
-      for (const c of model?.groups || []) box2.append(roundCardEl(c, { icon }));
-      for (const ev of model?.events || []) box2.append($("<div>").addClass("gm_rc_event").text(ev));
-      if ((model?.notes || []).length) {
-        const more = $("<details>").addClass("gm_rc_notes").append($("<summary>").text("Round rules"));
-        for (const n of model.notes) more.append($("<div>").text(n));
-        box2.append(more);
-      }
-      return box2;
-    }
     init_progression();
     init_schemas();
     init_features();
@@ -17253,19 +18664,19 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
     init_toolParser();
     init_resourceScaler();
     init_features();
-    var oneLine = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
+    var oneLine2 = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
     var xmlEl = (tag, attrs = {}, bodyText = "") => {
-      const list = Object.entries(attrs).filter(([, v]) => v !== void 0 && v !== null && v !== "").map(([k, v]) => `${k}="${escAttr(v)}"`);
+      const list = Object.entries(attrs).filter(([, v]) => v !== void 0 && v !== null && v !== "").map(([k, v]) => `${k}="${escAttr2(v)}"`);
       const open = `<${tag}${list.length ? ` ${list.join(" ")}` : ""}`;
       return bodyText ? `${open}>${bodyText}</${tag}>` : `${open}/>`;
     };
     var entryEl = (name, value, bodyText = "") => {
-      const key3 = escAttr(name || "?");
-      const open = value ? `${key3}="${escAttr(value)}"` : key3;
+      const key3 = escAttr2(name || "?");
+      const open = value ? `${key3}="${escAttr2(value)}"` : key3;
       return bodyText ? `<${open}>${bodyText}</${key3}>` : `<${open}/>`;
     };
     var bodyEsc = (v) => String(v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    var body = (v, enabled2) => enabled2 ? bodyEsc(oneLine(v)) : "";
+    var body = (v, enabled2) => enabled2 ? bodyEsc(oneLine2(v)) : "";
     var resourceXml = (r, descriptions = true, actor = null) => {
       const max = resolveResourceMax(actor, r);
       const val = Number.isFinite(max) ? `${r?.value ?? 0}/${max}${Number(r?.min) > 0 ? ` (min ${Number(r.min)})` : ""}` : String(r?.value ?? 0);
@@ -17274,7 +18685,7 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
     var attributeXml = (a, descriptions = true) => entryEl(a?.name, String(a?.value ?? 0), body(a?.description, descriptions));
     var traitXml = (t, descriptions = true) => {
       const explain = String(t?.description ?? "").trim();
-      if (explain && descriptions) return entryEl(t?.name, oneLine(t?.value ?? ""), body(explain, true));
+      if (explain && descriptions) return entryEl(t?.name, oneLine2(t?.value ?? ""), body(explain, true));
       return entryEl(t?.name, "", body(t?.value ?? "", true));
     };
     var itemXml = (i, descriptions = true) => entryEl(i?.name, (i?.qty ?? 1) !== 1 ? String(i?.qty ?? 1) : "", body(i?.description, descriptions));
@@ -17307,9 +18718,9 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
       attrs = {},
       filter = null
     } = {}) {
-      const attrList = [`name="${escAttr(actor?.name)}"`];
+      const attrList = [`name="${escAttr2(actor?.name)}"`];
       for (const [k, v] of Object.entries(attrs)) {
-        if (v !== void 0 && v !== null && v !== "") attrList.push(`${k}="${escAttr(v)}"`);
+        if (v !== void 0 && v !== null && v !== "") attrList.push(`${k}="${escAttr2(v)}"`);
       }
       const children = sections.filter((s) => SECTIONS[s] && containerEnabled(s)).map((s) => {
         const entries = (actor?.[s] || []).filter((e) => !filter || filter(e, s));
@@ -17317,7 +18728,7 @@ Reminder: whatever else you write, deliver the proposal inside <setup>...</setup
         return `<${s}>${entries.map((e) => SECTIONS[s](e, descriptions, actor)).join("")}</${s}>`;
       }).join("");
       if (!children) return `<${tag} ${attrList.join(" ")}/>`;
-      return `<${tag} ${attrList.join(" ")}>${children}</${tag} ${escAttr(actor?.name)}>`;
+      return `<${tag} ${attrList.join(" ")}>${children}</${tag} ${escAttr2(actor?.name)}>`;
     }
     init_connectionService();
     init_loreContext();
@@ -18260,23 +19671,17 @@ ${wish}`);
         this.el = null;
         this._justDragged = false;
       }
-      // Master switch AND the bubble toggle must both be on.
+      // The launcher remains available while tracking is paused.
       get enabled() {
         const s = extension_settings[extensionName];
-        return !!s.enabled && !!s.feature_bubble_button;
+        return !!s.feature_bubble_button;
       }
       init() {
-        this.el = $("<div>").attr("id", "gm_bubble_btn").attr("title", "Game Manager").append($("<i>").addClass("fa-solid fa-dice-d20")).appendTo("#gm_host");
+        this.el = $('<button type="button" aria-label="Game Manager" aria-controls="gm_floating_window">').attr("id", "gm_bubble_btn").attr("title", "Game Manager").append($("<i>").addClass("fa-solid fa-dice-d20")).appendTo("#gm_host");
         this._applySavedPosition();
-        $(window).off("resize.gmbubble").on("resize.gmbubble", () => {
-          this._reclamp();
-          this._ensureVisible();
-        });
+        $(window).off(".gmbubble").on("resize.gmbubble scroll.gmbubble", () => this._applySavedPosition());
         if (window.visualViewport) {
-          $(window.visualViewport).off("resize.gmbubble").on("resize.gmbubble", () => {
-            this._reclamp();
-            this._ensureVisible();
-          });
+          $(window.visualViewport).off(".gmbubble").on("resize.gmbubble scroll.gmbubble", () => this._applySavedPosition());
         }
         this.el.on("click", () => {
           if (this._justDragged) return;
@@ -18304,6 +19709,8 @@ ${wish}`);
       _initHoldDrag() {
         let hold = null;
         this.el.off("pointerdown.gmbdrag").on("pointerdown.gmbdrag", (e) => {
+          if (hold || e.button > 0) return;
+          this.el[0].setPointerCapture?.(e.pointerId);
           hold = {
             id: e.pointerId,
             x: e.clientX,
@@ -18328,6 +19735,7 @@ ${wish}`);
           const wasDrag = hold.drag;
           clearTimeout(hold.timer);
           hold = null;
+          if (e.type === "pointercancel") return this._applySavedPosition();
           if (!wasDrag) return;
           this._justDragged = true;
           const s = extension_settings[extensionName];
@@ -18349,8 +19757,8 @@ ${wish}`);
         const vw = vv ? vv.width + (vv.offsetLeft || 0) : window.innerWidth;
         const vh = vv ? vv.height + (vv.offsetTop || 0) : window.innerHeight;
         return {
-          x: Math.min(Math.max(x, 4), Math.max(4, vw - w - 4)),
-          y: Math.min(Math.max(y, 4), Math.max(4, vh - h - 4))
+          x: Math.max((vv?.offsetLeft || 0) + 6, Math.min(x, vw - w - 6)),
+          y: Math.max((vv?.offsetTop || 0) + 6, Math.min(y, vh - h - 6))
         };
       }
       _setPosition(x, y) {
@@ -18360,21 +19768,23 @@ ${wish}`);
       // Restore the saved position (clamped against the current viewport).
       _applySavedPosition() {
         const pos = extension_settings[extensionName].bubble_pos;
-        if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.y)) this._setPosition(pos.x, pos.y);
-      }
-      // Re-clamp the current position after a viewport change.
-      _reclamp() {
-        if (!this.el) return;
-        const x = parseFloat(this.el.css("left"));
-        const y = parseFloat(this.el.css("top"));
-        if (Number.isFinite(x) && Number.isFinite(y)) this._setPosition(x, y);
+        if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.y)) {
+          this._setPosition(pos.x, pos.y);
+        } else {
+          const vv = window.visualViewport;
+          const h = vv?.height || innerHeight;
+          this._setPosition(
+            (vv?.offsetLeft || 0) + (vv?.width || innerWidth) - 62,
+            (vv?.offsetTop || 0) + Math.max(12, Math.min(h * 0.68, h - 210))
+          );
+        }
       }
       // Settings: clear the saved position and snap back to the CSS default
       // bottom-right corner. Also called by the panel's "Reset" button.
       resetPosition(save = true) {
         const s = extension_settings[extensionName];
         s.bubble_pos = { x: null, y: null };
-        this.el.css({ left: "", top: "", right: "", bottom: "" });
+        this._applySavedPosition();
         if (save) saveSettingsDebounced();
       }
       // Self-heal: if the bubble ended up fully outside the viewport (e.g. a
@@ -18421,7 +19831,7 @@ ${wish}`);
       refresh() {
         if (!this.el) return;
         this.el.toggleClass("gm_bubble_hidden", !this.enabled);
-        this._ensureVisible();
+        this._applySavedPosition();
       }
     };
     var bubbleButton = new BubbleButton();
@@ -18478,20 +19888,20 @@ ${wish}`);
     }
     function retryUntil(tryWrite, label) {
       const started = Date.now();
-      const timer2 = setInterval(() => {
+      const timer3 = setInterval(() => {
         let ok = false;
         try {
           ok = tryWrite();
         } catch {
         }
         if (ok) {
-          clearInterval(timer2);
+          clearInterval(timer3);
           saveChatBestEffort();
           logDebug(`chatStore: ${label} persisted on retry (message landed)`);
           return;
         }
         if (Date.now() - started > RETRY_TIMEOUT_MS) {
-          clearInterval(timer2);
+          clearInterval(timer3);
           console.warn(`[Game Manager] chatStore: ${label} not persisted after ${RETRY_TIMEOUT_MS / 1e3}s`);
         }
       }, RETRY_INTERVAL_MS);
@@ -18536,70 +19946,7 @@ ${wish}`);
       retryUntil(write, key3);
       return false;
     }
-    init_context();
-    var restorers = /* @__PURE__ */ new Set();
-    var mounts = /* @__PURE__ */ new Map();
-    var observer;
-    var timer;
-    function registerAttachmentRestorer(fn) {
-      restorers.add(fn);
-    }
-    function wrapper(index) {
-      const { chat, dom } = getContext();
-      const msg = chat[index];
-      if (!msg) return;
-      const current = mounts.get(msg.id);
-      if (current?.isConnected) {
-        current.setAttribute("mesid", index);
-        return current;
-      }
-      const target = dom.findMessageElement(msg.id);
-      if (!target) return;
-      if (current) dom.uninject(current);
-      const root = dom.inject(target, '<div class="gm_anchor"></div><div class="gm_cards"></div>', "beforeend");
-      root.classList.add("gm_message");
-      root.setAttribute("mesid", index);
-      mounts.set(msg.id, root);
-      return root;
-    }
-    function onMessageRendered(index, callback) {
-      const parent = wrapper(index);
-      if (parent) callback(parent);
-    }
-    function restore() {
-      const { chat, dom } = getContext();
-      const indices = new Map(chat.map((m, i) => [m.id, i]));
-      for (const [id, root] of mounts) {
-        if (!indices.has(id)) {
-          dom.uninject(root);
-          mounts.delete(id);
-        }
-      }
-      for (const { messageId } of dom.listMessageElements()) {
-        const i = indices.get(messageId);
-        const msg = chat[i];
-        if (!msg || !mounts.has(messageId) && !Object.keys(msg).some((k) => k.startsWith("gm_"))) continue;
-        const root = wrapper(i);
-        if (root) for (const fn of restorers) fn(root, msg);
-      }
-    }
-    function initAttachmentRestore() {
-      observer = new MutationObserver(() => {
-        if (!timer) timer = setTimeout(() => {
-          timer = null;
-          restore();
-        }, 180);
-      });
-      observer.observe(document.body, { subtree: true, childList: true });
-      restore();
-    }
-    function cleanupAttachments() {
-      observer?.disconnect();
-      clearTimeout(timer);
-      for (const el of mounts.values()) getContext().dom.uninject(el);
-      mounts.clear();
-    }
-    function personaName() {
+    function personaName2() {
       return String(getContext()?.name1 || "").trim() || "the player";
     }
     function placementOn() {
@@ -18616,7 +19963,7 @@ ${wish}`);
         const ids = [];
         if (placementOn()) {
           const d = stateManager.getData();
-          const user = personaName();
+          const user = personaName2();
           const holders = stateManager.bondHolders(playerNames()).filter((c) => c.bond && c.state?.mode !== "dead").sort((a, b) => String(a.name ?? "").localeCompare(String(b.name ?? "")));
           for (const c of holders) {
             if (!bondNeedsAttach(d, c, now, isMentioned(exchangeText, c.name, c.aliases))) continue;
@@ -18680,6 +20027,14 @@ ${wish}`);
       _lines = [];
     }
     function tokenize(html) {
+      if (typeof DOMParser === "undefined") {
+        const parts = String(html).split(/(<span class="gm_n_[a-z]+">.*?<\/span>)/gs);
+        return parts.filter(Boolean).map((part) => {
+          const m = part.match(/^<span class="(gm_n_[a-z]+)">(.*?)<\/span>$/s);
+          const t = (m ? m[2] : part).replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+          return m && HL_CLASSES.has(m[1]) ? { c: m[1], t } : { t };
+        });
+      }
       const doc = new DOMParser().parseFromString(`<div>${html}</div>`, "text/html");
       const tokens = [];
       for (const node of doc.body.firstChild?.childNodes || []) {
@@ -18737,7 +20092,7 @@ ${wish}`);
       const existing = mesEl.querySelector(".gm_msg_log");
       const swipe = String(msg?.swipe_id ?? 0);
       const lines = attachOn() && !msg?.is_user ? msg?.gm_log?.[swipe] : null;
-      const key3 = lines?.length ? `${swipe}:${lines.length}:${JSON.stringify(lines).length}` : "";
+      const key3 = lines?.length ? `${swipe}:${JSON.stringify(lines)}` : "";
       if (existing && existing.dataset.key === key3) return;
       const wasOpen = !!existing?.open;
       existing?.remove();
@@ -18751,226 +20106,6 @@ ${wish}`);
       if (!msg?.gm_log && !mesEl.querySelector(".gm_msg_log")) return;
       renderInto2(mesEl, msg);
     });
-    function compactBubble(bubble) {
-      const el = bubble.el;
-      const toggle = $('<button type="button" class="gm_peek" aria-expanded="false"></button>');
-      const text = $("<span>").addClass("gm_peek_text");
-      const icon = $("<i>").addClass("fa-solid fa-dice-d20");
-      const more = $("<i>").addClass("fa-solid fa-chevron-up");
-      const dismiss = $('<button type="button" class="gm_peek_close" aria-label="Dismiss result">×</button>');
-      const row = $("<div>").addClass("gm_peek_row").append(toggle.append(icon, text, more), dismiss);
-      const update = () => {
-        const lines = el.find(".gm_status_line");
-        const latest = lines.last().text();
-        const heading = el.find(".gm_dice_status,.gm_status_text").first().text();
-        const title = latest || heading || "Game Manager";
-        text.text((lines.length > 1 ? lines.length + " updates · " : "") + title);
-        icon.toggleClass("fa-dice-d20", !lines.length).toggleClass("fa-bell", !!lines.length);
-      };
-      toggle.on("click", () => {
-        const open = !el.hasClass("gm_peek_open");
-        el.toggleClass("gm_peek_open", open);
-        toggle.attr("aria-expanded", String(open));
-        more.toggleClass("fa-chevron-down", open).toggleClass("fa-chevron-up", !open);
-        if (open) clearTimeout(bubble._closeTimer);
-        else if (el.is(".gm_status_done,.gm_note_only,.gm_dice_resolved")) {
-          clearTimeout(bubble._closeTimer);
-          bubble._closeTimer = setTimeout(() => bubble.close(), 3e3);
-        }
-      });
-      dismiss.on("click", () => {
-        el.addClass("gm_peek_dismissed").removeClass("gm_peek_open");
-        if (el.is(".gm_status_done,.gm_note_only,.gm_dice_resolved")) bubble.close(true);
-      });
-      el.prepend(row);
-      update();
-      return update;
-    }
-    function scheduleBubble(bubble, delay) {
-      clearTimeout(bubble._closeTimer);
-      if (!bubble.el?.hasClass("gm_peek_open")) bubble._closeTimer = setTimeout(() => bubble.close(), delay);
-    }
-    function resultGroup(contents, label) {
-      const group = $("<div>").addClass("gm_result_group");
-      const button2 = $('<button type="button" aria-expanded="false"></button>').addClass("gm_result_label");
-      button2.append($("<i>").addClass("fa-solid fa-dice-d20"), $("<span>").text(label));
-      button2.on("click", (e) => {
-        e.stopPropagation();
-        button2.attr("aria-expanded", String(button2.attr("aria-expanded") !== "true"));
-      });
-      return group.append(button2, $("<div>").addClass("gm_result_rows").append(contents));
-    }
-    function roundSummary(cards) {
-      const groups = cards?.groups || [];
-      const first = groups[0];
-      const label = [first?.who, first?.result].filter(Boolean).join(" · ") || "Round results";
-      return groups.length > 1 ? label + " · +" + (groups.length - 1) + " more" : label;
-    }
-    init_context();
-    var input = () => document.querySelector('textarea[name="chat-message"]');
-    var composerAnchor = () => document.querySelector('[data-spindle-mount="chat_composer_above"]')?.parentElement || input();
-    function currentComposer() {
-      const ctx = getContext();
-      if (!ctx?.alive()) return {};
-      const state = ctx.composer?.getState();
-      if (state?.mounted && state.chatId === ctx.chatId) return { api: ctx.composer, text: state.text };
-      if (!ctx.composer && input()) return { element: input(), text: input().value };
-      return {};
-    }
-    function changeDraft(edit) {
-      const { api, element, text } = currentComposer();
-      if (!api && !element) return;
-      const next = edit(text || "");
-      if (next == null || next === text) return;
-      if (api) {
-        api.setText(next);
-        api.focus();
-        return;
-      }
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value").set.call(element, next);
-      element.dispatchEvent(new Event("input", { bubbles: true }));
-      element.setSelectionRange(next.length, next.length);
-      element.focus();
-    }
-    var StatusBubble = class {
-      constructor() {
-        this._compact = null;
-        this.el = null;
-        this.head = null;
-        this.icon = null;
-        this.status = null;
-        this.lines = null;
-        this._closeTimer = null;
-        this._isNotification = false;
-      }
-      // Hugs the top edge of the send form, centered (same anchor as the dice bubble).
-      _position() {
-        this._compact?.();
-        if (!this.el) return;
-        const sf = composerAnchor();
-        if (!sf) return;
-        const rect = sf.getBoundingClientRect();
-        const width = this.el.outerWidth() || 280;
-        const left = Math.min(
-          Math.max(rect.left + rect.width / 2 - width / 2, 12),
-          Math.max(window.innerWidth - width - 12, 12)
-        );
-        this.el.css({
-          left: left + "px",
-          bottom: window.innerHeight - rect.top + 12 + "px",
-          top: "auto",
-          right: "auto"
-        });
-      }
-      // `withHead` = false builds a headerless bubble (notifications): just the
-      // result lines, no spinner/check icon and no status text row.
-      _build(text, withHead = true) {
-        this.close(true);
-        clearTimeout(this._closeTimer);
-        this._isNotification = false;
-        this.el = $("<div>").attr("id", "gm_status_bubble").appendTo("#gm_host");
-        if (withHead) {
-          this.head = $("<div>").addClass("gm_status_head");
-          this.icon = $("<i>").addClass("fa-solid fa-compass gm_status_spin");
-          this.status = $("<span>").addClass("gm_status_text").text(text || "");
-          this.head.append(this.icon, this.status);
-          this.el.append(this.head);
-        }
-        this.lines = $("<div>").addClass("gm_status_lines");
-        this.el.append(this.lines);
-        this._compact = compactBubble(this);
-        this._position();
-        return this;
-      }
-      // Shows (or updates) the bubble with a spinner — the pipeline is working.
-      show(text) {
-        if (!this.el || this._isNotification || this.el.hasClass("gm_status_done")) this._build(text);
-        else this.status.text(text || "");
-        this._isNotification = false;
-        this.icon.attr("class", "fa-solid fa-compass gm_status_spin");
-        this.el.removeClass("gm_status_done");
-        this._position();
-        return this;
-      }
-      // Updates the stage text while keeping accumulated result lines.
-      update(text) {
-        if (!this.el || this._isNotification) return this.show(text);
-        this.status.text(text || "");
-        this._position();
-        return this;
-      }
-      // Appends a permanent result line (e.g. "Dinheiro: -6 → 94 · ...").
-      // `html` accepts pre-escaped markup (notification highlights).
-      result(text, html = false) {
-        if (!this.el) this.show("");
-        if (!text) return this;
-        this.lines.append(this._line(text, html));
-        this._position();
-        return this;
-      }
-      // Builds one result line — plain text by default, HTML when the caller
-      // already escaped every dynamic value (notifications.js highlight spans).
-      _line(text, html) {
-        const line2 = $("<div>").addClass("gm_status_line");
-        if (html) line2.html(String(text));
-        else line2.text(String(text));
-        return line2;
-      }
-      // Pipeline finished — swap the spinner for a check and fade out.
-      done(text) {
-        if (!this.el || this._isNotification) {
-          if (text) this.show(text);
-          else return this;
-        }
-        if (text) this.status.text(text);
-        this.icon.attr("class", "fa-solid fa-circle-check gm_status_check");
-        this.el.addClass("gm_status_done");
-        clearTimeout(this._closeTimer);
-        scheduleBubble(this, 2600);
-        this._position();
-        return this;
-      }
-      // Standalone notification (notifications feature): shows a line in the
-      // bubble WITHOUT a pipeline running. When the pipeline bubble is already
-      // up, the line simply joins its results; otherwise a lightweight bubble
-      // with a check icon is created and auto-closes after `timeout` ms.
-      notify(text, timeout = 4e3, html = false) {
-        if (!text) return this;
-        if (this.el && !this._isNotification) {
-          return this.result(text, html);
-        }
-        if (!this.el) {
-          this._build("", false);
-          this._isNotification = true;
-          this.el.addClass("gm_note_only");
-        }
-        this.lines.append(this._line(text, html));
-        this._position();
-        clearTimeout(this._closeTimer);
-        scheduleBubble(this, timeout);
-        return this;
-      }
-      close(instant = false) {
-        clearTimeout(this._closeTimer);
-        const wasNotification = this._isNotification;
-        this._isNotification = false;
-        if (!this.el) return;
-        const el = this.el;
-        this._compact = null;
-        this.el = null;
-        this.head = null;
-        this.icon = null;
-        this.status = null;
-        this.lines = null;
-        if (instant) {
-          el.remove();
-        } else {
-          el.addClass(wasNotification ? "gm_note_fadeout" : "gm_dice_fadeout");
-          setTimeout(() => el.remove(), wasNotification ? 700 : 400);
-        }
-      }
-    };
-    var statusBubble = new StatusBubble();
     init_features();
     init_stateManager();
     init_debug();
@@ -19012,12 +20147,14 @@ ${wish}`);
       return setRouterHeat(state === "hot") ? state : "";
     }
     function renderButton() {
+      if (typeof document === "undefined") return;
       let btn = document.getElementById("gm_router_heat");
       const show = routerHeatOn() && gmSettings().ui_router_button !== false && hasChat();
       if (!btn) {
         const send = document.getElementById("gm_tools_anchor");
         if (!send) return;
-        btn = document.createElement("div");
+        btn = document.createElement("button");
+        btn.type = "button";
         btn.id = "gm_router_heat";
         btn.className = "interactable";
         btn.tabIndex = 0;
@@ -19036,6 +20173,8 @@ ${wish}`);
       btn.style.display = show ? "" : "none";
       const cls = `interactable fa-solid ${cold ? "fa-snowflake gm_router_cold" : "fa-fire"}`;
       if (btn.className !== cls) btn.className = cls;
+      btn.setAttribute("aria-label", "Router awake");
+      btn.setAttribute("aria-pressed", String(!cold));
       btn.title = cold ? "Router COLD: actions skip the pre-pass (no roll/transaction judging). It wakes on new enemies, named skills or fight/trade actions, or when the GM says so. Click to make it hot." : "Router HOT: every action is judged by the pre-pass. Click to let it sleep until something happens.";
     }
     function initRouterHeat() {
@@ -19141,257 +20280,6 @@ ${wish}`);
         '- TRANSPARENCY: every die the engine rolls shows the player a visible "Dice Rolled ... -> result" notification — prefer honest dice over invented averages.'
       ].join("\n");
     };
-    init_context();
-    init_constants();
-    init_features();
-    init_debug();
-    init_stateManager();
-    init_resourceScaler();
-    init_bonds();
-    init_chrono();
-    init_schemas();
-    init_scenarioBrief();
-    var _pendingHigh = [];
-    var _pendingLow = [];
-    var _lastHigh = "";
-    var _lastLow = "";
-    var _prevHigh = "";
-    var _prevLow = "";
-    function enabled() {
-      const s = gmSettings();
-      return !!(s.enabled && s.feature_injection);
-    }
-    function txt(v) {
-      return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    }
-    var oneLine2 = (v) => String(v ?? "").replace(/\s+/g, " ").trim();
-    function block(tag, guidance, lines) {
-      return [`<${tag}>`, ...guidance ? [guidance] : [], ...lines, `</${tag}>`].join("\n");
-    }
-    function entryText(section, e, c) {
-      switch (section) {
-        case "resources": {
-          const max = resolveResourceMax(c, e);
-          return Number.isFinite(max) ? `${e.value ?? 0}/${max}` : String(e.value ?? 0);
-        }
-        case "attributes":
-          return String(e.value ?? 0);
-        case "traits": {
-          const explain = e.inject_description ? oneLine2(e.description) : "";
-          return `${String(e.value ?? "")}${explain ? ` (${explain})` : ""}`;
-        }
-        case "inventory":
-          return (e.qty ?? 1) !== 1 ? `carrying ${e.qty}` : "carrying";
-        case "skills":
-          return (Number(e.cooldown_left) || 0) > 0 ? "on cooldown" : "ready";
-        case "statuses":
-          return String(e.modifiers || "").trim() || "active";
-        default:
-          return "active";
-      }
-    }
-    function characterBlock(c, mode) {
-      const lines = [];
-      if (mode) {
-        const reason = oneLine2(c.state?.reason);
-        lines.push(`<state>${txt(mode.status.replace(/_/g, " "))}${reason ? ` (${txt(reason)})` : ""}</state>`);
-      }
-      if (mode?.status !== "dead") {
-        for (const k of CHARACTER_CONTAINERS) {
-          if (!containerEnabled(k)) continue;
-          for (const e of (c[k] || []).filter((x) => x.always_inject)) {
-            const val = oneLine2(entryText(k, e, c));
-            const tag2 = nameTag(e.name, "detail");
-            lines.push(`<${tag2}>${txt(val)}</${tag2}>`);
-          }
-        }
-      }
-      if (!lines.length) return "";
-      const tag = nameTag(c.name);
-      return lines.length === 1 ? `<${tag}>${lines[0]}</${tag}>` : block(tag, "", lines);
-    }
-    function personaName2() {
-      return String(getContext()?.name1 || "").trim() || "the player";
-    }
-    function queueHigh(xmlBlock) {
-      if (!xmlBlock) return;
-      _pendingHigh.push(xmlBlock);
-    }
-    var _stashedHigh = /* @__PURE__ */ new Map();
-    var STASH_LIMIT = 10;
-    function stashHigh(mesId) {
-      const id = Number(mesId);
-      if (!Number.isFinite(id)) return;
-      const high = _pendingHigh.join("\n");
-      const low = _pendingLow.join("\n");
-      if (!high && !low) return;
-      _stashedHigh.set(id, { high, low });
-      for (const k of _stashedHigh.keys()) {
-        if (k < id - STASH_LIMIT) _stashedHigh.delete(k);
-      }
-      logDebug(`[GM DIAG] stashHigh: key=${id} highChars=${high.length} lowChars=${low.length} keys=[${[..._stashedHigh.keys()]}]`);
-    }
-    function replayHigh(mesId) {
-      const stored = _stashedHigh.get(Number(mesId));
-      if (!stored) {
-        logDebug(`[GM DIAG] replayHigh: MISS for message ${mesId} (stashed keys=[${[..._stashedHigh.keys()]}])`);
-        return false;
-      }
-      logDebug(`injection: replaying stashed results for message ${mesId} (swipe/regenerate)`);
-      logDebug(`[GM DIAG] replayHigh: HIT for message ${mesId} (high=${stored.high.length} chars, low=${stored.low.length} chars re-queued)`);
-      if (stored.high) _pendingHigh.push(stored.high);
-      if (stored.low) {
-        _pendingLow.push(...stored.low.split("\n").filter(Boolean));
-      }
-      return true;
-    }
-    function queueRewrite(text) {
-      const t = txt(String(text ?? "").trim());
-      if (!t) return;
-      queueHigh(block("action_rewrite", "The player's action, clarified (vague, meta or contradictory parts resolved). Their original dialogue still stands.", [t]));
-    }
-    function queueSkillUse(character, skill, cost = "") {
-      const c = txt(oneLine2(character));
-      const sk = txt(oneLine2(skill));
-      const co = txt(oneLine2(cost));
-      if (!c || !sk) return;
-      const costNote = co ? ` Narrate its cost (${co}) as paid, exactly as the skill describes.` : "";
-      queueHigh(`<skill_use>${c} uses ${sk} in this action.${costNote}</skill_use>`);
-    }
-    function queueClashOverride() {
-      queueHigh(`<clash_override>A clash outcome that interrupts, cancels or negates an action overrides any skill_use for it: that action fails before it happens. Narrate only the interruption; no cost, no effect.</clash_override>`);
-    }
-    function queueLowOnce(line2) {
-      if (!line2 || !enabled()) return;
-      _pendingLow.push(line2);
-    }
-    function queueLowNote(text) {
-      const t = txt(oneLine2(text));
-      if (!t) return;
-      queueLowOnce(`Note: ${t}`);
-    }
-    function cacheFirst() {
-      return extension_settings[extensionName]?.cache_first !== false;
-    }
-    function bondsBlock(d, s) {
-      const cfg = s.feature_bonds ? bondConfig(d) : null;
-      if (!cfg?.inject || cfg.placement !== "low" || !cfg.defs.length) return "";
-      const user = personaName2();
-      const players = playerNames();
-      const lines = (d.characters || []).filter((c) => c.state?.mode !== "dead" && !isPlayerSheet(c, players)).sort((a, b) => String(a.name ?? "").localeCompare(String(b.name ?? ""))).map((c) => {
-        const p = bondStoryParts(d, c, user);
-        if (!p) return "";
-        const tag = nameTag(c.name);
-        const body2 = [`${p.stage}: ${p.note}`, ...p.threads.length ? ["Still open between them:", ...p.threads.map((t) => `- ${t}`)] : []];
-        return [`<${tag}>`, ...body2.map(txt), `</${tag}>`].join("\n");
-      }).filter(Boolean);
-      if (!lines.length) return "";
-      return block("bonds", `Where each character stands with ${txt(user)}: play the stage as part of who they are, and let the open threads carry over. Never state it outright.`, lines);
-    }
-    function buildTurnContext() {
-      const d = stateManager.getData();
-      const s = gmSettings();
-      const parts = [];
-      if (s.feature_chrono) {
-        const clock = clockInjectionText(d, txt);
-        if (clock) parts.push(clock);
-      }
-      if (s.feature_enemies && (d.enemies || []).length) {
-        const lines = d.enemies.map((e) => {
-          const res = (e.resources || []).map((r) => `${r.name} ${r.value}/${resolveResourceMax(e, r)}`).join(", ");
-          const st = (e.statuses || []).map((x) => x.name).join(", ");
-          const tag = nameTag(e.name, "enemy");
-          return `<${tag}>${txt([res, st].filter(Boolean).join("; ") || "present")}</${tag}>`;
-        });
-        parts.push(block("enemies", "Active enemies in the scene.", lines));
-      }
-      if (_pendingLow.length) {
-        const oneShot = _pendingLow.splice(0, _pendingLow.length);
-        _lastLow = oneShot.join("\n");
-        parts.push(...oneShot);
-      }
-      return parts;
-    }
-    function consumeHigh() {
-      if (!enabled()) return "";
-      const turn = cacheFirst() ? buildTurnContext() : [];
-      if (_pendingHigh.length === 0 && !turn.length) return "";
-      const out = _pendingHigh.join("\n");
-      _pendingHigh = [];
-      if (out) _lastHigh = out;
-      const blocks = [];
-      if (out) {
-        blocks.push(block("gamemaster_result", "Outcomes the game system just resolved. Narrate them as they are, in prose: never quote numbers or tags, never add actions or results not shown here.", [out]));
-      }
-      if (turn.length) {
-        blocks.push(block("gamemaster_turn_context", "Background facts for this turn. Use them for consistency; don't recite them.", turn));
-      }
-      return blocks.join("\n");
-    }
-    function discardPending() {
-      if (_pendingHigh.length || _pendingLow.length) {
-        logDebug(`injection: discarding ${_pendingHigh.length} stale high / ${_pendingLow.length} stale low entries`);
-      }
-      _pendingHigh = [];
-      _pendingLow = [];
-    }
-    function buildLowPriority() {
-      if (!enabled()) return "";
-      const d = stateManager.getData();
-      const parts = [];
-      const byName = (a, b) => String(a.name ?? "").localeCompare(String(b.name ?? ""));
-      const brief = scenarioBriefInjection();
-      if (brief) parts.push(brief);
-      const s = gmSettings();
-      for (const w of s.feature_warnings ? [...d.warnings || []].sort(byName) : []) {
-        const text = oneLine2(w.text);
-        parts.push(`<warning>${txt(oneLine2(w.name))}${text ? `: ${txt(text)}` : ""}</warning>`);
-      }
-      const shared = containerEnabled("sharedResources") ? d.sharedResources || [] : [];
-      for (const r of shared.filter((x) => x.always_inject).sort(byName)) {
-        const tag = nameTag(r.name, "resource");
-        parts.push(`<${tag}>${txt(oneLine2(r.qty))}</${tag}>`);
-      }
-      const custom = containerEnabled("custom") ? d.custom || [] : [];
-      for (const c of custom.filter((x) => x.always_inject).sort(byName)) {
-        const tag = nameTag(c.name, "detail");
-        parts.push(`<${tag}>${txt(oneLine2(c.value))}</${tag}>`);
-      }
-      for (const c of d.characters || []) {
-        const mode = c.state ? CHARACTER_STATES[c.state.mode] : null;
-        const blockText = characterBlock(c, mode);
-        if (blockText) parts.push(blockText);
-      }
-      if (s.feature_chrono) {
-        const scheds = scheduleInjectionLines(d, stateManager.chronoOwners(playerNames()), txt);
-        const plans = planInjectionLines(d, txt);
-        if (scheds.length || plans.length) {
-          const guide = chronoGuideText(d, { clock: !!d.chrono?.inject_clock, schedules: scheds.length > 0, plans: plans.length > 0 }, txt(personaName2()));
-          parts.push(block("chronogram", guide, [...scheds, ...plans]));
-        }
-      }
-      const bonds = bondsBlock(d, s);
-      if (bonds) parts.push(bonds);
-      if (!cacheFirst()) parts.push(...buildTurnContext());
-      if (!parts.length) return "";
-      return block("gamemaster_context", "Tracked facts about the story. Keep the narration consistent with them without reciting them; warnings are imminent needs.", parts);
-    }
-    function resetInjectionRecord() {
-      _prevHigh = _lastHigh;
-      _prevLow = _lastLow;
-      _lastHigh = "";
-      _lastLow = "";
-    }
-    function getLastInjections() {
-      if (!_lastHigh && !_lastLow) return "";
-      const parts = [];
-      if (_lastHigh) parts.push(_lastHigh);
-      if (_lastLow) parts.push(_lastLow);
-      return block("gamemaster_injections", "Results and context the game system injected into this turn's story prompt (dice rolls, transactions, action rewrites, notes). Treat as ground truth when reading the exchange.", parts);
-    }
-    function hadCombatThisTurn() {
-      return _lastHigh.includes("<combat_round");
-    }
     init_connectionService();
     init_loreContext();
     init_scenarioBrief();
@@ -19399,12 +20287,12 @@ ${wish}`);
       if (!page?.addEventListener || page.hidden) return Promise.resolve();
       return new Promise((resolve) => {
         const finish = () => {
-          clearTimeout(timer2);
+          clearTimeout(timer3);
           page.removeEventListener("visibilitychange", finish);
           page.removeEventListener("freeze", finish);
           resolve();
         };
-        const timer2 = setTimeout(finish, ms);
+        const timer3 = setTimeout(finish, ms);
         page.addEventListener("visibilitychange", finish);
         page.addEventListener("freeze", finish);
       });
@@ -19415,740 +20303,6 @@ ${wish}`);
     init_stateManager();
     init_resourceScaler();
     init_valueResolver();
-    init_context();
-    init_constants();
-    init_context();
-    init_constants();
-    init_debug();
-    init_toolParser();
-    var DICE_FACES = ["fa-dice-one", "fa-dice-two", "fa-dice-three", "fa-dice-four", "fa-dice-five", "fa-dice-six"];
-    var rollAttachment = () => !!extension_settings[extensionName]?.roll_attachment;
-    var DiceBubble = class {
-      constructor() {
-        this._compact = null;
-        this.el = null;
-        this.tierEls = /* @__PURE__ */ new Map();
-        this._faceTimer = null;
-        this._sweepTimer = null;
-        this._closeTimer = null;
-        this._faceIndex = 0;
-      }
-      // Centers the bubble horizontally over the chat input bar, hugging its top edge.
-      _position() {
-        this._compact?.();
-        const sf = composerAnchor();
-        if (!sf) return;
-        const rect = sf.getBoundingClientRect();
-        const width = this.el.outerWidth() || 280;
-        const left = Math.min(
-          Math.max(rect.left + rect.width / 2 - width / 2, 12),
-          Math.max(window.innerWidth - width - 12, 12)
-        );
-        this.el.css({
-          left: left + "px",
-          bottom: window.innerHeight - rect.top + 12 + "px",
-          top: "auto",
-          right: "auto"
-        });
-      }
-      _startDiceCycle() {
-        this._faceIndex = 0;
-        clearInterval(this._faceTimer);
-        this._faceTimer = setInterval(() => {
-          this._faceIndex = (this._faceIndex + 1) % DICE_FACES.length;
-          this.icon.removeClass(DICE_FACES.join(" ")).addClass(DICE_FACES[this._faceIndex]);
-        }, 130);
-      }
-      // Slot-machine sweep (same feel as the combat bubble's group roll): a
-      // highlight cycles the tier rows until resolve() lands on the winner.
-      // Started at roll time (startRoll from the dice roller), not while tiers
-      // stream in; the name list is re-read every tick so tiers that streamed
-      // in late are swept too. Idempotent while running.
-      startRoll() {
-        if (!this.el || !this.tierEls.size || this._sweepTimer) return;
-        let i = 0;
-        this._sweepTimer = setInterval(() => {
-          const names = [...this.tierEls.keys()];
-          if (!names.length) return;
-          for (const [name, info] of this.tierEls) {
-            info.row.toggleClass("gm_dice_tier_rolling", name === names[i % names.length]);
-          }
-          i++;
-        }, 130);
-      }
-      stopRoll() {
-        clearInterval(this._sweepTimer);
-        this._sweepTimer = null;
-        for (const info of this.tierEls.values()) info.row.removeClass("gm_dice_tier_rolling");
-      }
-      _stopDiceCycle() {
-        clearInterval(this._faceTimer);
-        this._faceTimer = null;
-        this.icon.removeClass(DICE_FACES.join(" ")).removeClass("gm_dice_rolling").addClass(DICE_FACES[Math.floor(Math.random() * DICE_FACES.length)]);
-      }
-      _build(statusText) {
-        this.close(true);
-        this.el = $("<div>").attr("id", "gm_dice_bubble").appendTo("#gm_host");
-        this.head = $("<div>").addClass("gm_dice_head");
-        this.icon = $("<i>").addClass("fa-solid gm_dice_rolling").addClass(DICE_FACES[0]);
-        this.status = $("<span>").addClass("gm_dice_status").text(statusText || "");
-        this.status.append($("<span>").addClass("gm_dice_shimmer"));
-        this.head.append(this.icon, this.status);
-        this.tiers = $("<div>").addClass("gm_dice_tiers");
-        this.el.append(this.head, this.tiers);
-        this._compact = compactBubble(this);
-        this._startDiceCycle();
-        this._position();
-        return this;
-      }
-      show(statusText) {
-        this._build(statusText);
-        return this;
-      }
-      addTier(tier) {
-        if (!this.el || this.tierEls.has(tier.name)) return;
-        const pct = Math.max(0, Math.min(100, Math.round(Number(tier.chance) || 0)));
-        const row = $("<div>").addClass("gm_dice_tier");
-        const bar = $("<div>").addClass("gm_dice_tier_bar").css("width", "0%");
-        row.append(
-          $("<div>").addClass("gm_dice_tier_bar_wrap").append(bar),
-          $("<span>").addClass("gm_dice_tier_name").text(tier.name),
-          $("<span>").addClass("gm_dice_tier_chance").text(`${pct}%`)
-        );
-        this.tiers.append(row);
-        this.tierEls.set(tier.name, { row, bar, pct });
-        requestAnimationFrame(() => bar.css("width", pct + "%"));
-        this._position();
-      }
-      // Highlights the winning tier with a pop, shows the outcome, and closes.
-      resolve(winner) {
-        if (!this.el) return;
-        this.stopRoll();
-        this._stopDiceCycle();
-        this.icon.addClass("gm_dice_win_pop");
-        for (const [name, info] of this.tierEls) {
-          const isWinner = name === winner.name;
-          info.row.toggleClass("gm_dice_tier_win", isWinner);
-          if (isWinner) info.bar.addClass("gm_dice_tier_bar_win");
-        }
-        this.status.find(".gm_dice_shimmer").remove();
-        this.status.text(`${winner.name} — ${winner.outcome}`);
-        this.el.addClass("gm_dice_resolved");
-        this._compact?.();
-        this._scheduleClose(4200);
-      }
-      resolveNoRoll() {
-        if (!this.el) return;
-        this.stopRoll();
-        this._stopDiceCycle();
-        this.status.find(".gm_dice_shimmer").remove();
-        this.status.text("No roll needed.");
-        this.el.addClass("gm_dice_resolved");
-        this._compact?.();
-        this._scheduleClose(1500);
-      }
-      _scheduleClose(ms) {
-        clearTimeout(this._closeTimer);
-        scheduleBubble(this, ms);
-      }
-      close(instant = false) {
-        clearTimeout(this._closeTimer);
-        clearInterval(this._faceTimer);
-        this._faceTimer = null;
-        clearInterval(this._sweepTimer);
-        this._sweepTimer = null;
-        if (!this.el) return;
-        const el = this.el;
-        this._compact = null;
-        this.el = null;
-        this.tierEls.clear();
-        if (instant) {
-          el.remove();
-        } else {
-          el.addClass("gm_dice_fadeout");
-          setTimeout(() => el.remove(), 400);
-        }
-      }
-    };
-    function appendResultChip(mesEl, { icon = "fa-dice-d6", title, tier, outcome }) {
-      const chip = $("<div>").append(
-        $("<i>").addClass("fa-solid mes_file_icon"),
-        $("<strong>").addClass("mes_file_name"),
-        $("<span>").addClass("mes_file_size")
-      );
-      chip.addClass("gm_roll_file");
-      chip.addClass(/failure/i.test(tier) ? "gm_tier_bad" : /success/i.test(tier) ? "gm_tier_good" : "");
-      chip.find(".mes_file_icon").removeClass("fa-file-alt").addClass(icon);
-      chip.find(".mes_file_name").text(decodeEntities(title)).attr("title", title);
-      chip.find(".mes_file_size").text(tier).attr("title", tier);
-      chip.find(".mes_file_open, .mes_file_delete").remove();
-      chip.append($("<div>").addClass("gm_roll_file_outcome").text(decodeEntities(outcome)));
-      chip.attr({ role: "button", tabindex: 0, "aria-expanded": "false" });
-      chip.on("click keydown", (e) => {
-        if (e.type === "keydown" && !["Enter", " "].includes(e.key)) return;
-        e.preventDefault();
-        e.stopPropagation();
-        chip.toggleClass("gm_roll_open").attr("aria-expanded", String(chip.hasClass("gm_roll_open")));
-      });
-      const wrap = mesEl.querySelector(".gm_cards");
-      if (wrap) {
-        const rows = wrap.querySelector(".gm_result_rows");
-        if (rows) {
-          $(rows).append(chip);
-          $(wrap).find(".gm_result_label span").text(rows.children.length + " rolls");
-        } else {
-          $(wrap).append(chip);
-          const chips = $(wrap).children(".gm_roll_file");
-          if (chips.length > 1) $(wrap).append(resultGroup(chips, chips.length + " rolls"));
-        }
-      } else $(mesEl.querySelector(".gm_anchor")).after(chip);
-      logDebug("roll attachment: chip appended", { title, tier, wrapper: !!wrap });
-      return true;
-    }
-    function attachRollToMessage(mesId, title, winner) {
-      if (!rollAttachment()) return;
-      const pct = Math.max(0, Math.min(100, Math.round(Number(winner.chance) || 0)));
-      onMessageRendered(mesId, (mesEl) => {
-        if (mesEl.querySelector(".gm_roll_file")) return;
-        appendResultChip(mesEl, {
-          icon: "fa-dice-d6",
-          title,
-          tier: `${winner.name} (${pct}%)`,
-          outcome: winner.outcome
-        });
-      });
-    }
-    var diceBubble = new DiceBubble();
-    registerAttachmentRestorer((mesEl, msg) => {
-      if (!msg?.is_user) return;
-      const stored = msg?.gm_roll;
-      if (!rollAttachment() || !stored?.title || !stored?.tier?.name) return;
-      if (mesEl.querySelector(".gm_roll_file")) return;
-      const pct = Math.max(0, Math.min(100, Math.round(Number(stored.tier.chance) || 0)));
-      appendResultChip(mesEl, {
-        icon: "fa-dice-d6",
-        title: stored.title,
-        tier: `${stored.tier.name} (${pct}%)`,
-        outcome: stored.tier.outcome
-      });
-    });
-    var DICE_FACES2 = ["fa-dice-one", "fa-dice-two", "fa-dice-three", "fa-dice-four", "fa-dice-five", "fa-dice-six"];
-    var richUI = () => !!extension_settings[extensionName]?.combat_rich_clash_ui;
-    var CombatBubble = class {
-      constructor() {
-        this._compact = null;
-        this.el = null;
-        this.groupsEl = null;
-        this._groupEls = [];
-        this._faceTimer = null;
-        this._faceIndex = 0;
-        this._rollTimers = /* @__PURE__ */ new Map();
-        this._closeTimer = null;
-        this._actionCount = 0;
-      }
-      // Head icon cycles dice faces while the pipeline is rolling (same feel
-      // as the dice bubble).
-      _startDiceCycle() {
-        this._faceIndex = 0;
-        clearInterval(this._faceTimer);
-        this._faceTimer = setInterval(() => {
-          this._faceIndex = (this._faceIndex + 1) % DICE_FACES2.length;
-          this.icon.removeClass(DICE_FACES2.join(" ")).addClass(DICE_FACES2[this._faceIndex]);
-        }, 130);
-      }
-      // Keeps the bubble pinned to the newest content as it streams in.
-      _scrollBottom() {
-        if (this.el) this.el.scrollTop(this.el[0].scrollHeight);
-      }
-      // Centers the bubble horizontally over the chat input bar, hugging its top edge.
-      _position() {
-        this._compact?.();
-        const sf = composerAnchor();
-        if (!sf) return;
-        const rect = sf.getBoundingClientRect();
-        const width = this.el.outerWidth() || 340;
-        const left = Math.min(
-          Math.max(rect.left + rect.width / 2 - width / 2, 12),
-          Math.max(window.innerWidth - width - 12, 12)
-        );
-        this.el.css({
-          left: left + "px",
-          bottom: window.innerHeight - rect.top + 12 + "px",
-          top: "auto",
-          right: "auto"
-        });
-        this._scrollBottom();
-      }
-      _build(statusText) {
-        this.close(true);
-        this.el = $("<div>").attr("id", "gm_combat_bubble").appendTo("#gm_host");
-        this.head = $("<div>").addClass("gm_dice_head");
-        this.icon = $("<i>").addClass("fa-solid fa-hand-fist gm_dice_rolling");
-        this.status = $("<span>").addClass("gm_dice_status").text(statusText || "");
-        this.status.append($("<span>").addClass("gm_dice_shimmer"));
-        this.head.append(this.icon, this.status);
-        this.actionsEl = $("<div>").addClass("gm_combat_actions");
-        this.partyCol = $("<div>").addClass("gm_combat_actions_col gm_combat_actions_party");
-        this.actionsEl.append(this.partyCol);
-        this.groupsEl = $("<div>").addClass("gm_combat_groups");
-        this.el.append(this.head, this.actionsEl, this.groupsEl);
-        this._compact = compactBubble(this);
-        this._groupEls = [];
-        this._actionCount = 0;
-        this.enemyCol = null;
-        if (richUI()) this.el.addClass("gm_rich");
-        this._position();
-        return this;
-      }
-      show(statusText) {
-        this._build(statusText);
-        return this;
-      }
-      // Updates the stage text while keeping the rendered groups.
-      update(statusText) {
-        if (!this.el) return this.show(statusText);
-        this.status.contents().first().replaceWith(statusText || "");
-        return this;
-      }
-      // Staged reveal, phase 1: the party's action cards stream in one by one
-      // (staggered slide-in) the moment the ALLY AI pass finishes — no waiting
-      // for the clash resolver.
-      showActions(partyActions) {
-        if (!this.el) return;
-        this.partyCol.empty();
-        this._actionCount = 0;
-        this._addActions(partyActions || [], "party");
-      }
-      // Phase 2: enemy cards push in after the ENEMY AI finishes — a second
-      // column whose flex-grow animates 0 -> 1, visibly SHOVING the party
-      // cards aside. Nothing is removed.
-      addEnemyActions(enemyActions) {
-        if (!this.el || !enemyActions?.length) return;
-        if (!this.enemyCol) {
-          this.enemyCol = $("<div>").addClass("gm_combat_actions_col gm_combat_actions_enemy");
-          this.enemyCol.css("flex-grow", 1e-3);
-          if (richUI()) this.actionsEl.append($("<div>").addClass("gm_combat_vs").text("VS"));
-          this.actionsEl.append(this.enemyCol);
-          requestAnimationFrame(() => this.enemyCol.css("flex-grow", 1));
-        }
-        this._addActions(enemyActions, "enemy");
-      }
-      _addActions(actions, who) {
-        const col = who === "enemy" ? this.enemyCol : this.partyCol;
-        for (const a of actions) {
-          const card = $("<div>").addClass(`gm_combat_action_card gm_combat_action_card_${who}`);
-          const head = $("<div>").addClass("gm_combat_card_head");
-          if (richUI()) head.append($("<span>").addClass("gm_combat_role").text(who === "enemy" ? "Enemy" : "Party"));
-          head.append(
-            $("<span>").addClass("gm_combat_actor").text(a.actor),
-            $("<span>").addClass("gm_combat_speed").text(`SPD ${a.speed}`)
-          );
-          card.append(head, $("<div>").addClass("gm_combat_action").text(a.action || ""));
-          card.css("animation-delay", `${(this._actionCount++ * 0.18).toFixed(2)}s`);
-          col.append(card);
-        }
-        if (actions.length) this._position();
-        this._scrollBottom();
-      }
-      // Renders/refreshes the group cards from a (possibly partial) streamed
-      // group list. The action strip above already shows who does what, so a
-      // group card is just its face-off title + chance tiers tweening in.
-      syncGroups(groups) {
-        if (!this.el || !Array.isArray(groups)) return;
-        for (let i = 0; i < groups.length; i++) {
-          const g = groups[i];
-          const sig = `${g.title}|${g.tiers.map((t) => Math.round(Number(t.chance) || 0)).join(",")}`;
-          let entry = this._groupEls[i];
-          if (!entry) {
-            const card = $("<div>").addClass("gm_combat_group");
-            const title = $("<div>").addClass("gm_combat_group_title");
-            const tiers = $("<div>").addClass("gm_dice_tiers");
-            card.append(title, tiers);
-            this.groupsEl.append(card);
-            entry = { card, title, tiers, tierEls: /* @__PURE__ */ new Map(), titleText: "", sig: "" };
-            this._groupEls[i] = entry;
-          }
-          if (entry.titleText !== g.title) {
-            entry.titleText = g.title;
-            fillTitle(entry.title, g.title);
-          }
-          if (entry.sig === sig) continue;
-          entry.sig = sig;
-          this.stopGroupRoll(i);
-          for (const tier of g.tiers) {
-            const pct = Math.max(0, Math.min(100, Math.round(Number(tier.chance) || 0)));
-            const known = entry.tierEls.get(tier.name);
-            if (known) {
-              if (known.pct !== pct) {
-                known.pct = pct;
-                known.bar.css("width", pct + "%");
-                known.row.find(".gm_dice_tier_chance").text(`${pct}%`);
-              }
-              continue;
-            }
-            const row = $("<div>").addClass("gm_dice_tier gm_tier_in");
-            const bar = $("<div>").addClass("gm_dice_tier_bar").css("width", "0%");
-            row.append(
-              $("<div>").addClass("gm_dice_tier_bar_wrap").append(bar),
-              $("<span>").addClass("gm_dice_tier_name").text(tier.name),
-              $("<span>").addClass("gm_dice_tier_chance").text(`${pct}%`)
-            );
-            entry.tiers.append(row);
-            entry.tierEls.set(tier.name, { row, bar, pct });
-            requestAnimationFrame(() => bar.css("width", pct + "%"));
-          }
-        }
-        this._position();
-      }
-      // Round-level notes (initiative order...) as one line above the groups.
-      setNotes(notes) {
-        if (!this.el) return;
-        this.el.find(".gm_combat_notes").remove();
-        if (!Array.isArray(notes) || !notes.length) return;
-        this.groupsEl.before($("<div>").addClass("gm_combat_notes").text(notes.join(" · ")));
-        this._position();
-      }
-      // The group's roll line under its tiers: the dice module's icon + a
-      // number spinning through the die's faces while it rolls.
-      _rollLine(entry, icon) {
-        if (!entry.rollLine) {
-          entry.rollIcon = $("<i>").addClass("fa-solid gm_combat_roll_icon");
-          entry.rollFace = $("<span>").addClass("gm_combat_roll_face");
-          entry.rollText = $("<span>").addClass("gm_combat_roll_text");
-          entry.rollLine = $("<div>").addClass("gm_combat_roll").append(entry.rollIcon, entry.rollFace, entry.rollText);
-          entry.fxEl = $("<div>").addClass("gm_combat_fx");
-          entry.card.append(entry.rollLine, entry.fxEl);
-        }
-        entry.rollIcon.attr("class", `fa-solid gm_combat_roll_icon ${icon || "fa-dice"}`);
-        return entry.rollLine;
-      }
-      // Slot-machine phase for one group: a highlight sweeps the tier rows
-      // until resolveGroup lands on the winner. `die.sides` (20 for d20) also
-      // spins a face number on the roll line.
-      startGroupRoll(index, die = null) {
-        const entry = this._groupEls[index];
-        if (!entry || !entry.tierEls.size) return;
-        this.stopGroupRoll(index);
-        if (!this._faceTimer) this._startDiceCycle();
-        const sides = Math.trunc(Number(die?.sides) || 0);
-        if (sides > 1) {
-          this._rollLine(entry, die.icon);
-          entry.rollLine.addClass("gm_combat_roll_spinning");
-          entry.rollText.text("");
-        }
-        const names = [...entry.tierEls.keys()];
-        let i = 0;
-        const timer2 = setInterval(() => {
-          for (const [name, info] of entry.tierEls) {
-            info.row.toggleClass("gm_dice_tier_rolling", name === names[i % names.length]);
-          }
-          if (sides > 1) entry.rollFace.text(String(1 + Math.floor(Math.random() * sides)));
-          i++;
-        }, 130);
-        this._rollTimers.set(index, timer2);
-      }
-      stopGroupRoll(index) {
-        const timer2 = this._rollTimers.get(index);
-        if (!timer2) return;
-        clearInterval(timer2);
-        this._rollTimers.delete(index);
-        const entry = this._groupEls[index];
-        if (entry) {
-          for (const info of entry.tierEls.values()) info.row.removeClass("gm_dice_tier_rolling");
-        }
-      }
-      // Stops the sweep and highlights the winning tier of one group with a pop.
-      // winner: { name, face?, detail?, effects?, icon?, card? } — detail is the
-      // dice module's roll ("d20 14 +5 = 19 vs DC 15"), effects the committed
-      // numbers ("Goblin A Health -9"). With a round card (ledger.roundCards)
-      // the roll reads in words and the effects are grouped per character.
-      resolveGroup(index, winner) {
-        if (winner?.card) return this._resolveCard(index, winner);
-        this.stopGroupRoll(index);
-        const entry = this._groupEls[index];
-        if (!entry) return;
-        for (const [name, info] of entry.tierEls) {
-          const isWinner = name === winner.name;
-          info.row.toggleClass("gm_dice_tier_win", isWinner);
-          if (isWinner) info.bar.addClass("gm_dice_tier_bar_win");
-        }
-        if (winner.detail || entry.rollLine) {
-          this._rollLine(entry, winner.icon);
-          entry.rollLine.removeClass("gm_combat_roll_spinning");
-          entry.rollFace.text(Number.isFinite(winner.face) ? String(winner.face) : "").toggle(Number.isFinite(winner.face));
-          entry.rollText.text(winner.detail || "");
-          entry.fxEl.empty();
-          for (const fx of winner.effects || []) entry.fxEl.append($("<span>").addClass("gm_combat_fx_chip").text(fx));
-        }
-        entry.card.addClass("gm_combat_group_resolved");
-        this._position();
-      }
-      _resolveCard(index, { name, face, icon, card }) {
-        this.stopGroupRoll(index);
-        const entry = this._groupEls[index];
-        if (!entry) return;
-        for (const [tier, info] of entry.tierEls) {
-          const isWinner = tier === name;
-          info.row.toggleClass("gm_dice_tier_win", isWinner);
-          if (isWinner) info.bar.addClass("gm_dice_tier_bar_win");
-        }
-        this._rollLine(entry, icon);
-        entry.rollLine.removeClass("gm_combat_roll_spinning");
-        entry.rollFace.text(Number.isFinite(face) ? String(face) : "").toggle(Number.isFinite(face));
-        const words = card.roll ? card.roll[0].toUpperCase() + card.roll.slice(1) : card.math || "";
-        entry.rollText.text(words).attr("title", card.math && card.roll ? `Dice math: ${card.math}` : "");
-        entry.fxEl.empty();
-        if (card.story) entry.fxEl.append($("<div>").addClass("gm_rc_story").text(card.story));
-        if ((card.effects || []).length) entry.fxEl.append(roundEffectsEl(card.effects));
-        if ((card.tags || []).length) entry.fxEl.append(roundTagsEl(card.tags));
-        entry.card.addClass("gm_combat_group_resolved gm_combat_group_carded");
-        this._position();
-      }
-      // "Ask me" (core/contest/engine.js roll.asks): a question with one button
-      // per choice under the cards. Resolves to the picked choice id, or to
-      // q.auto when the time runs out (the story is waiting on this round).
-      ask(q, timeoutMs = 2e4) {
-        return new Promise((resolve) => {
-          if (!this.el || !q?.choices?.length) return resolve(q?.auto);
-          const box2 = $("<div>").addClass("gm_ask");
-          const timer2 = $("<div>").addClass("gm_ask_timer");
-          const choices = $("<div>").addClass("gm_ask_choices");
-          let done = false;
-          const finish = (id) => {
-            if (done) return;
-            done = true;
-            clearTimeout(t);
-            box2.remove();
-            this._position();
-            resolve(id);
-          };
-          for (const c of q.choices) {
-            const btn = $("<div>").addClass("menu_button gm_ask_choice").toggleClass("gm_ask_auto", c.id === q.auto);
-            btn.append($("<span>").text(c.label));
-            if (c.hint) btn.append($("<small>").text(c.hint));
-            btn.on("click", () => finish(c.id));
-            choices.append(btn);
-          }
-          const auto = q.choices.find((c) => c.id === q.auto);
-          box2.append(
-            $("<div>").addClass("gm_ask_text").text(q.text || "Your choice:"),
-            choices,
-            timer2,
-            $("<div>").addClass("gm_ask_hint").text(`No answer in ${Math.round(timeoutMs / 1e3)} s picks "${auto?.label || "the default"}".`)
-          );
-          this.groupsEl.append(box2);
-          this._position();
-          box2[0].scrollIntoView({ block: "nearest" });
-          requestAnimationFrame(() => timer2.css({ transition: `width ${timeoutMs}ms linear`, width: "0%" }));
-          const t = setTimeout(() => finish(q.auto), timeoutMs);
-          this._askCancel = () => finish(q.auto);
-        });
-      }
-      // Pipeline finished — stop the dice cycle, swap the icon for a check and
-      // fade out.
-      done(text) {
-        if (!this.el) return;
-        clearInterval(this._faceTimer);
-        this._faceTimer = null;
-        this.icon.removeClass(DICE_FACES2.join(" ")).removeClass("fa-hand-fist gm_dice_rolling").addClass("fa-check");
-        this.status.find(".gm_dice_shimmer").remove();
-        this.status.text(text || "Combat resolved.");
-        this.el.addClass("gm_dice_resolved");
-        clearTimeout(this._closeTimer);
-        scheduleBubble(this, 1e4);
-        this._position();
-      }
-      close(instant = false) {
-        if (this._askCancel) {
-          const cancel = this._askCancel;
-          this._askCancel = null;
-          cancel();
-        }
-        clearTimeout(this._closeTimer);
-        this._closeTimer = null;
-        clearInterval(this._faceTimer);
-        this._faceTimer = null;
-        for (const index of [...this._rollTimers.keys()]) this.stopGroupRoll(index);
-        if (!this.el) return;
-        const el = this.el;
-        this._compact = null;
-        this.el = null;
-        this.groupsEl = null;
-        this._groupEls = [];
-        if (instant) {
-          el.remove();
-        } else {
-          el.addClass("gm_dice_fadeout");
-          setTimeout(() => el.remove(), 400);
-        }
-      }
-    };
-    var VS_SPLIT = /\s+(?:vs\.?|versus)\s+/i;
-    function fillTitle(el, title) {
-      el.empty();
-      const parts = richUI() ? String(title).split(VS_SPLIT) : [String(title)];
-      if (parts.length === 2) {
-        el.append(
-          $("<span>").addClass("gm_combat_title_side gm_combat_title_party").text(parts[0]),
-          $("<span>").addClass("gm_combat_title_vs").text("VS"),
-          $("<span>").addClass("gm_combat_title_side gm_combat_title_enemy").text(parts[1])
-        );
-      } else {
-        el.text(title);
-      }
-    }
-    function attachCombatToMessage(mesId, groups, winners) {
-      if (!rollAttachment()) return;
-      onMessageRendered(mesId, (mesEl) => {
-        if (mesEl.querySelector(".gm_roll_file")) return;
-        (groups || []).forEach((g, i) => {
-          const w = winners?.[i];
-          if (!w) return;
-          const pct = Math.max(0, Math.min(100, Math.round(Number(w.chance) || 0)));
-          appendResultChip(mesEl, {
-            icon: "fa-hand-fist",
-            title: g.title,
-            tier: `${w.name} (${pct}%)`,
-            outcome: w.outcome
-          });
-        });
-      });
-    }
-    function attachContestToMessage(mesId, rows, cards = null, icon = "") {
-      if (!rollAttachment()) return;
-      onMessageRendered(mesId, (mesEl) => {
-        if (mesEl.querySelector(".gm_roll_file")) return;
-        if (cards?.groups?.length) return appendRoundCards(mesEl, cards, icon);
-        for (const r of rows || []) {
-          if (!r?.title) continue;
-          appendResultChip(mesEl, { icon: r.icon || "fa-hand-fist", title: r.title, tier: r.tier, outcome: r.outcome });
-        }
-      });
-    }
-    function appendRoundCards(mesEl, cards, icon) {
-      const box2 = $("<div>").addClass("gm_roll_file gm_round_file").append(resultGroup(roundCardsEl(cards, { icon }), roundSummary(cards)));
-      const wrap = mesEl.querySelector(".gm_cards");
-      if (wrap) $(wrap).append(box2);
-      else $(mesEl.querySelector(".gm_anchor")).after(box2);
-    }
-    var combatBubble = new CombatBubble();
-    registerAttachmentRestorer((mesEl, msg) => {
-      if (!msg?.is_user) return;
-      if (msg?.gm_contest?.cards?.groups?.length) {
-        if (!rollAttachment() || mesEl.querySelector(".gm_roll_file")) return;
-        appendRoundCards(mesEl, msg.gm_contest.cards, msg.gm_contest.icon || "");
-        return;
-      }
-      if (Array.isArray(msg?.gm_contest?.chips) && msg.gm_contest.chips.length) {
-        if (!rollAttachment() || mesEl.querySelector(".gm_roll_file")) return;
-        for (const r of msg.gm_contest.chips) {
-          if (r?.title) appendResultChip(mesEl, { icon: r.icon || "fa-hand-fist", title: r.title, tier: r.tier, outcome: r.outcome });
-        }
-        return;
-      }
-      const stored = msg?.gm_combat;
-      if (!rollAttachment() || !Array.isArray(stored?.groups) || !stored.groups.length) return;
-      if (mesEl.querySelector(".gm_roll_file")) return;
-      stored.groups.forEach((g, i) => {
-        const w = stored.winners?.[i];
-        if (!g?.title || !w?.name) return;
-        const pct = Math.max(0, Math.min(100, Math.round(Number(w.chance) || 0)));
-        appendResultChip(mesEl, {
-          icon: "fa-hand-fist",
-          title: g.title,
-          tier: `${w.name} (${pct}%)`,
-          outcome: w.outcome
-        });
-      });
-    });
-    init_context();
-    init_constants();
-    init_debug();
-    var _ctx = null;
-    function audioCtx() {
-      try {
-        const s = extension_settings[extensionName];
-        if (!s.enabled || !s.sound_enabled) return null;
-        if (!_ctx || _ctx.state === "closed") {
-          _ctx = new (window.AudioContext || window.webkitAudioContext)();
-        }
-        if (_ctx.state === "suspended") _ctx.resume();
-        return _ctx;
-      } catch (e) {
-        logDebug("soundFx: audio unavailable", e);
-        return null;
-      }
-    }
-    function masterChain(c) {
-      const v = Number(extension_settings[extensionName].sound_volume);
-      const vol = Number.isFinite(v) ? Math.min(1, Math.max(0, v / 100)) : 0.6;
-      const g = c.createGain();
-      g.gain.value = vol;
-      const lp = c.createBiquadFilter();
-      lp.type = "lowpass";
-      lp.frequency.value = 2200;
-      lp.Q.value = 0.5;
-      g.connect(lp).connect(c.destination);
-      return g;
-    }
-    function blip(c, out, { freq, start: start2, dur = 0.08, type = "triangle", gain = 0.5, slideTo = null }) {
-      const osc = c.createOscillator();
-      const env = c.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(freq, start2);
-      if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, start2 + dur);
-      env.gain.setValueAtTime(1e-4, start2);
-      env.gain.linearRampToValueAtTime(gain, start2 + 0.015);
-      env.gain.exponentialRampToValueAtTime(1e-4, start2 + dur);
-      osc.connect(env).connect(out);
-      osc.start(start2);
-      osc.stop(start2 + dur + 0.02);
-    }
-    function playRoll(durationMs = 1500) {
-      const c = audioCtx();
-      if (!c) return;
-      const out = masterChain(c);
-      const t0 = c.currentTime + 0.01;
-      const dur = Math.max(0.2, durationMs / 1e3);
-      const clicks = Math.max(6, Math.round(dur * 7));
-      for (let i = 0; i < clicks; i++) {
-        blip(c, out, {
-          freq: 240 + Math.random() * 380,
-          start: t0 + Math.pow(i / clicks, 0.7) * dur * 0.92 + Math.random() * 0.02,
-          dur: 0.07,
-          type: "sine",
-          gain: 0.1 + Math.random() * 0.06
-        });
-      }
-    }
-    function playTierResult(tierName) {
-      const c = audioCtx();
-      if (!c) return;
-      const out = masterChain(c);
-      const t0 = c.currentTime + 0.01;
-      const name = String(tierName || "").toLowerCase();
-      const isCrit = name.includes("critical");
-      const isFail = name.includes("fail");
-      if (isFail && isCrit) {
-        blip(c, out, { freq: 196, start: t0, dur: 0.26, type: "sawtooth", gain: 0.16, slideTo: 150 });
-        blip(c, out, { freq: 147, start: t0 + 0.3, dur: 0.45, type: "sawtooth", gain: 0.16, slideTo: 98 });
-      } else if (isFail) {
-        blip(c, out, { freq: 330, start: t0, dur: 0.18, type: "sine", gain: 0.28 });
-        blip(c, out, { freq: 262, start: t0 + 0.2, dur: 0.32, type: "sine", gain: 0.28 });
-      } else if (isCrit) {
-        const notes = [523, 659, 784, 1047];
-        notes.forEach((f, i) => blip(c, out, {
-          freq: f,
-          start: t0 + i * 0.12,
-          dur: i === notes.length - 1 ? 0.45 : 0.14,
-          type: "triangle",
-          gain: 0.26
-        }));
-      } else {
-        blip(c, out, { freq: 392, start: t0, dur: 0.16, type: "sine", gain: 0.28 });
-        blip(c, out, { freq: 523, start: t0 + 0.18, dur: 0.34, type: "sine", gain: 0.28 });
-      }
-    }
     init_context();
     init_context();
     init_constants();
@@ -20376,33 +20530,33 @@ ${wish}`);
       const parts = ['<state note="statuses as Name (modifiers); skills and inventory items carry their full descriptions; * = skill on cooldown">'];
       for (const c of d.characters || []) {
         if (c.state?.mode === "dead") {
-          parts.push(`<char name="${escAttr(c.name)}" state="dead"${c.state.reason ? ` reason="${escAttr(c.state.reason)}"` : ""}/>`);
+          parts.push(`<char name="${escAttr2(c.name)}" state="dead"${c.state.reason ? ` reason="${escAttr2(c.state.reason)}"` : ""}/>`);
           continue;
         }
         const skillEls = (c.skills || []).map((sk) => skillXml(sk)).join("");
-        const statuses = (c.statuses || []).map((st) => `${escAttr(st.name)}${st.modifiers ? ` (${escAttr(st.modifiers)})` : ""}`).join(", ");
+        const statuses = (c.statuses || []).map((st) => `${escAttr2(st.name)}${st.modifiers ? ` (${escAttr2(st.modifiers)})` : ""}`).join(", ");
         const res = (c.resources || []).map((r) => {
           const max = resolveResourceMax(c, r);
-          return `${escAttr(r.name)} ${r.value}${r.max ? `/${max}` : ""}`;
+          return `${escAttr2(r.name)} ${r.value}${r.max ? `/${max}` : ""}`;
         }).join(", ");
-        const attrs = (c.attributes || []).map((a) => `${escAttr(a.name)} ${a.value}`).join(", ");
+        const attrs = (c.attributes || []).map((a) => `${escAttr2(a.name)} ${a.value}`).join(", ");
         const items = (c.inventory || []).map((i) => itemXml(i)).join("");
-        const open = `<char name="${escAttr(c.name)}"${c.state ? ` state="${c.state.mode}"` : ""}${statuses ? ` statuses="${statuses}"` : ""}${res ? ` resources="${res}"` : ""}${attrs ? ` stats="${attrs}"` : ""}`;
+        const open = `<char name="${escAttr2(c.name)}"${c.state ? ` state="${c.state.mode}"` : ""}${statuses ? ` statuses="${statuses}"` : ""}${res ? ` resources="${res}"` : ""}${attrs ? ` stats="${attrs}"` : ""}`;
         parts.push(skillEls || items ? `${open}>${skillEls}${items}</char>` : `${open}/>`);
       }
       const shared = (d.sharedResources || []).map((r) => sharedXml(r)).join("");
       if (shared) parts.push(`<shared>${shared}</shared>`);
-      if ((d.warnings || []).length) parts.push(`<warnings>${d.warnings.map((w) => escAttr(w.name)).join(", ")}</warnings>`);
+      if ((d.warnings || []).length) parts.push(`<warnings>${d.warnings.map((w) => escAttr2(w.name)).join(", ")}</warnings>`);
       for (const t of d.threads || []) {
-        parts.push(`<thread name="${escAttr(t.name)}"${t.ref ? ` ref="${escAttr(t.ref)}"` : ""}>${escAttr(t.text)}</thread>`);
+        parts.push(`<thread name="${escAttr2(t.name)}"${t.ref ? ` ref="${escAttr2(t.ref)}"` : ""}>${escAttr2(t.text)}</thread>`);
       }
       if (s.feature_enemies && (d.enemies || []).length) {
         for (const e of d.enemies) {
-          const attrs = [`name="${escAttr(e.name)}"`];
-          for (const r of e.resources || []) attrs.push(`${escAttr(r.name)}="${r.value}/${resolveResourceMax(e, r)}"`);
-          const skills = (e.skills || []).map((sk) => `${escAttr(sk.name)}${(Number(sk.cooldown_left) || 0) > 0 ? "*" : ""}`).join(", ");
+          const attrs = [`name="${escAttr2(e.name)}"`];
+          for (const r of e.resources || []) attrs.push(`${escAttr2(r.name)}="${r.value}/${resolveResourceMax(e, r)}"`);
+          const skills = (e.skills || []).map((sk) => `${escAttr2(sk.name)}${(Number(sk.cooldown_left) || 0) > 0 ? "*" : ""}`).join(", ");
           if (skills) attrs.push(`skills="${skills}"`);
-          const statuses = (e.statuses || []).map((st) => `${escAttr(st.name)}${st.modifiers ? ` (${escAttr(st.modifiers)})` : ""}`).join(", ");
+          const statuses = (e.statuses || []).map((st) => `${escAttr2(st.name)}${st.modifiers ? ` (${escAttr2(st.modifiers)})` : ""}`).join(", ");
           if (statuses) attrs.push(`statuses="${statuses}"`);
           parts.push(`<enemy ${attrs.join(" ")}/>`);
         }
@@ -20410,7 +20564,7 @@ ${wish}`);
       const running2 = d.contest?.active && d.contest.kind !== "clash" ? d.contest : null;
       if (s.feature_combat && running2) {
         const rivals = (running2.rivals || []).join(", ");
-        parts.push(`<contest kind="${escAttr(running2.kind)}" running="true" rounds_played="${Math.trunc(Number(running2.round) || 0)}"${rivals ? ` rivals="${escAttr(rivals)}"` : ""}/>`);
+        parts.push(`<contest kind="${escAttr2(running2.kind)}" running="true" rounds_played="${Math.trunc(Number(running2.round) || 0)}"${rivals ? ` rivals="${escAttr2(rivals)}"` : ""}/>`);
       }
       const blocks = [
         "TRACKED STATE (XML):",
@@ -21214,14 +21368,14 @@ ${rendered2}
         callMutators(ctx, "afterRoll", g, res.outcome, roll);
         roll.asks.length = 0;
       }
-      let effects = ctx.consequence.effects(ctx, g, res.outcome) || [];
-      for (const e of effects) if (!e.by) e.by = sides[0].actor;
-      callMutators(ctx, "beforeApply", g, res.outcome, effects, res.notes);
+      let effects2 = ctx.consequence.effects(ctx, g, res.outcome) || [];
+      for (const e of effects2) if (!e.by) e.by = sides[0].actor;
+      callMutators(ctx, "beforeApply", g, res.outcome, effects2, res.notes);
       const invalidKeys = new Set(invalid.map((x) => contestKey(x.actor)));
-      res.dropped = effects.filter((e) => invalidKeys.has(contestKey(e.by)));
-      effects = effects.filter((e) => !invalidKeys.has(contestKey(e.by)));
+      res.dropped = effects2.filter((e) => invalidKeys.has(contestKey(e.by)));
+      effects2 = effects2.filter((e) => !invalidKeys.has(contestKey(e.by)));
       const outBefore = Object.fromEntries(Object.entries(ctx.out || {}).map(([k, o]) => [k, o.mode]));
-      for (const e of effects) res.records.push(applyEffect(ctx, e));
+      for (const e of effects2) res.records.push(applyEffect(ctx, e));
       applyLethality(ctx, res.records);
       for (const [key3, o] of Object.entries(ctx.out || {})) {
         if (outBefore[key3] === o.mode) continue;
@@ -21375,13 +21529,13 @@ ${rendered2}
     function collectContext4(partyActions, enemyActions, stateLines = [], untracked = [], bystanders = []) {
       const history = recentMessages(MAX_CONTEXT_MESSAGES3).map((m) => `${m.is_user ? playerLabel() : charLabel(m.name)}: ${String(m.mes ?? "")}`);
       const d = stateManager.getData();
-      const actionXml = (a) => `<action actor="${escAttr(a.actor)}" speed="${Math.max(0, Math.trunc(Number(a.speed) || 0))}">${escAttr(a.action)}</action>`;
+      const actionXml = (a) => `<action actor="${escAttr2(a.actor)}" speed="${Math.max(0, Math.trunc(Number(a.speed) || 0))}">${escAttr2(a.action)}</action>`;
       const names = new Set([...partyActions, ...enemyActions].map((a) => String(a.actor).toLowerCase()));
       for (const n of bystanders) names.add(String(n).toLowerCase());
       const sheets = [
         ...(d.characters || []).filter((c) => names.has(String(c.name).toLowerCase())).map((c) => sheetXml(c, { tag: "actor", attrs: { side: "party" } })),
         ...(d.enemies || []).filter((e) => names.has(String(e.name).toLowerCase())).map((e) => sheetXml(e, { tag: "actor", attrs: { side: "enemy" } })),
-        ...untracked.filter((n) => names.has(String(n).toLowerCase())).map((n) => `<actor side="enemy" name="${escAttr(n)}" untracked="true"/>`)
+        ...untracked.filter((n) => names.has(String(n).toLowerCase())).map((n) => `<actor side="enemy" name="${escAttr2(n)}" untracked="true"/>`)
       ];
       return [
         "<oracle_context>",
@@ -21644,7 +21798,7 @@ ${rendered2}
     function oppositionContext(shape, rivals, stateLines, maxActions) {
       const history = recentMessages(MAX_CONTEXT_MESSAGES4).map((m) => `${m.is_user ? playerLabel() : charLabel(m.name)}: ${String(m.mes ?? "")}`);
       const d = stateManager.getData();
-      const rivalXml = (r) => r.sheet && !r.sheet.pseudo ? sheetXml(r.sheet, { tag: "rival" }) : `<rival name="${escAttr(r.name)}" untracked="true"/>`;
+      const rivalXml = (r) => r.sheet && !r.sheet.pseudo ? sheetXml(r.sheet, { tag: "rival" }) : `<rival name="${escAttr2(r.name)}" untracked="true"/>`;
       const partyXml = (c) => sheetXml(c, { tag: "char", attrs: c.state?.mode ? { state: c.state.mode } : {}, sections: ["resources", "statuses"], descriptions: false });
       return [
         "<opposition_context>",
@@ -22185,6 +22339,7 @@ ${rendered2}
     var CURRENT_EXCHANGE_MESSAGES = 2;
     var _running = false;
     function setPanelBusy(on) {
+      if (getContext()?.effect) return getContext().effect("panel", "busy", [on]);
       $("#gm_floating_window").toggleClass("gm_agent_busy", !!on);
       $("#gm_agent_busy").css("display", on ? "flex" : "none");
     }
@@ -22198,15 +22353,15 @@ ${rendered2}
       const d = stateManager.getData();
       const defs = bondDefs(d);
       const bars = defs.map((x) => `${x.name} (start ${x.start}): ${x.description}`).join(" | ");
-      const lines = [`<bonds bars="${escAttr(bars)}" range="0-100" stages="${escAttr(BOND_STAGES.map((x) => x.name).join(", "))}">`];
+      const lines = [`<bonds bars="${escAttr2(bars)}" range="0-100" stages="${escAttr2(BOND_STAGES.map((x) => x.name).join(", "))}">`];
       for (const c of holders) {
         const b = c.bond;
         if (!b) continue;
         const values = defs.map((x) => `${x.name}=${b.values?.[x.id] ?? x.start}`).join(" ");
         const stage = stageDef(stageOf(c)).name;
         const eligible = eligibleStages(d, c).map((k) => stageDef(k).name).join(", ");
-        const threads = (b.statuses || []).map((s) => `<bond_thread name="${escAttr(s.name)}" effect="${escAttr(formatEffects(s.effects, defs))}"${s.ends ? ` ends="${escAttr(s.ends)}"` : ""}>${escAttr(s.note || "")}</bond_thread>`).join("");
-        lines.push(`<bond char="${escAttr(c.name)}" stage="${escAttr(stage)}"${eligible ? ` eligible="${escAttr(eligible)}"` : ""}${b.graduated ? ' graduated="true"' : ""} values="${escAttr(values)}">${threads}</bond>`);
+        const threads = (b.statuses || []).map((s) => `<bond_thread name="${escAttr2(s.name)}" effect="${escAttr2(formatEffects(s.effects, defs))}"${s.ends ? ` ends="${escAttr2(s.ends)}"` : ""}>${escAttr2(s.note || "")}</bond_thread>`).join("");
+        lines.push(`<bond char="${escAttr2(c.name)}" stage="${escAttr2(stage)}"${eligible ? ` eligible="${escAttr2(eligible)}"` : ""}${b.graduated ? ' graduated="true"' : ""} values="${escAttr2(values)}">${threads}</bond>`);
       }
       lines.push("</bonds>");
       return lines.join("\n");
@@ -22239,7 +22394,7 @@ ${rendered2}
       for (const r of present) parts.push(actorXml(stateManager.getSheet(r.id), "char", { roster: "present" }));
       const bench = (d.roster || []).filter((r) => !present.includes(r));
       if (bench.length) {
-        parts.push(`<roster>${bench.map((r) => escAttr(r.name) + (r.sheet?.aliases?.length ? ` (aka ${escAttr(r.sheet.aliases.join(", "))})` : "")).join(", ")}</roster>`);
+        parts.push(`<roster>${bench.map((r) => escAttr2(r.name) + (r.sheet?.aliases?.length ? ` (aka ${escAttr2(r.sheet.aliases.join(", "))})` : "")).join(", ")}</roster>`);
       }
       if (bondsOn()) {
         const players = playerNames();
@@ -22248,7 +22403,7 @@ ${rendered2}
       }
       if (chronoOn()) {
         const owners = stateManager.chronoOwners(playerNames(), present.map((r) => stateManager.getSheet(r.id)));
-        parts.push(chronoStateXml(d, owners, escAttr));
+        parts.push(chronoStateXml(d, owners, escAttr2));
       }
       if ((d.sharedResources || []).length && containerEnabled("sharedResources")) {
         parts.push(`<shared>${d.sharedResources.map((r) => sharedXml(r)).join("")}</shared>`);
@@ -22257,7 +22412,7 @@ ${rendered2}
         parts.push(`<custom>${d.custom.map((c) => customXml(c)).join("")}</custom>`);
       }
       for (const t of d.threads || []) {
-        parts.push(`<thread name="${escAttr(t.name)}"${t.ref ? ` ref="${escAttr(t.ref)}"` : ""}>${escAttr(t.text)}</thread>`);
+        parts.push(`<thread name="${escAttr2(t.name)}"${t.ref ? ` ref="${escAttr2(t.ref)}"` : ""}>${escAttr2(t.text)}</thread>`);
       }
       parts.push("</state>");
       return parts.join("\n");
@@ -23444,7 +23599,17 @@ ${m.text}`).join("\n"));
           progWrap.append($("<div>").addClass("gm_empty").text("No progression proposed."), addProg);
         } else {
           const prog = p.progression;
-          const row = $("<div>").addClass("gm_wizard_compact");
+          const row = $("<div>").addClass("gm_wizard_compact gm_progression_review");
+          const captions = {
+            exp_base: "First level EXP",
+            exp_growth: "EXP multiplier",
+            max_level: "Level cap",
+            skill_points_per_level: "Skill points / level",
+            bonus_every: "Levels per bonus",
+            attr_points_per_level: "Stat points / level",
+            attr_cost_every: "Stats per cost rise",
+            attr_starting_budget: "Starting stat points"
+          };
           const num = (key3, title, min, step) => {
             const input2 = $("<input>").addClass("gm_input gm_prog_input").attr({ type: "number", min: String(min), step: String(step), title }).val(prog[key3]);
             input2.on("input", () => {
@@ -23452,7 +23617,7 @@ ${m.text}`).join("\n"));
               if (Number.isFinite(n)) prog[key3] = n;
               this._sessionQueue();
             });
-            return input2;
+            return $("<label>").addClass("gm_edit_cell").attr("title", title).append($("<span>").text(captions[key3]), input2);
           };
           const enabled2 = $("<input>").attr("type", "checkbox").prop("checked", prog.enabled !== false).attr("title", "Enabled for this scenario");
           enabled2.on("change", () => {
@@ -24006,14 +24171,14 @@ ${m.text}`).join("\n"));
       check(result && typeof result === "object", problem);
       if (typeof result.blocked === "string" && result.blocked) throw new Error(result.blocked.slice(0, 240));
       check(typeof result.summary === "string" && result.summary.trim(), problem);
-      const { effects = [], apply = [], clear = [] } = result;
-      check([effects, apply, clear].every((list) => Array.isArray(list) && list.length <= 10), problem);
+      const { effects: effects2 = [], apply = [], clear = [] } = result;
+      check([effects2, apply, clear].every((list) => Array.isArray(list) && list.length <= 10), problem);
       const changes = /* @__PURE__ */ new Map();
-      for (const effect of effects) {
-        const matches = plan.target.resources.filter((r) => key2(r.name) === key2(effect?.resource));
-        check(matches.length === 1 && count(effect?.delta) && !changes.has(matches[0]), problem);
+      for (const effect2 of effects2) {
+        const matches = plan.target.resources.filter((r) => key2(r.name) === key2(effect2?.resource));
+        check(matches.length === 1 && count(effect2?.delta) && !changes.has(matches[0]), problem);
         check(!plan.costs.some((c) => c.resource === matches[0]), "The model tried to change the skill's payment resource. No changes made.");
-        changes.set(matches[0], effect.delta);
+        changes.set(matches[0], effect2.delta);
       }
       const text = (v) => typeof v === "string" && v.trim().length > 0 && v.length <= 240;
       check(clear.every(text) && apply.every((s) => text(s?.name) && text(s?.effect)), problem);
@@ -24086,10 +24251,10 @@ ${m.text}`).join("\n"));
             deltas.push("Removed " + s.name);
             return false;
           });
-          for (const { name, effect } of apply) {
+          for (const { name, effect: effect2 } of apply) {
             const status = target.statuses.find((s) => key2(s.name) === key2(name));
-            if (status) status.effect = effect;
-            else target.statuses.push(defaultEntry("status", { name, effect }));
+            if (status) status.effect = effect2;
+            else target.statuses.push(defaultEntry("status", { name, effect: effect2 }));
             deltas.push(name);
           }
         }
@@ -25710,63 +25875,6 @@ ${m.text}`).join("\n"));
     init_stateManager();
     init_debug();
     init_features();
-    var _quickPending = [];
-    function quickPhrase(intent) {
-      const what = [intent?.action, intent?.target].filter(Boolean).join(" ");
-      return intent?.isPlayer ? what : `${intent?.actor}: ${what}`;
-    }
-    function setQuickAction(intent) {
-      if (!intent?.actor || !intent?.action) return;
-      const key3 = contestKey(intent.actor);
-      _quickPending = _quickPending.filter((i) => contestKey(i.actor) !== key3);
-      _quickPending.push({ actor: intent.actor, action: intent.action, target: intent.target || "", isPlayer: !!intent.isPlayer });
-    }
-    function clearQuickActions() {
-      _quickPending = [];
-    }
-    function quickActions() {
-      return _quickPending.slice();
-    }
-    function takeQuickActions() {
-      const out = _quickPending;
-      _quickPending = [];
-      return out;
-    }
-    function applyQuickActions(plan, intents, kind = "clash") {
-      if (!Array.isArray(intents) || !intents.length) return plan;
-      const p = plan && typeof plan === "object" ? plan : {};
-      p.nothing = false;
-      if (kind === "clash") p.combat = { ...p.combat || {}, engaged: true };
-      else p.contest = { ...p.contest || {}, kind, rivals: p.contest?.rivals || [], round: true };
-      const acts = Array.isArray(p.acts) ? p.acts.slice() : [];
-      for (const it of intents) {
-        const what = [it.action, it.target].filter(Boolean).join(" ");
-        if (it.isPlayer) {
-          p.quickAction = what;
-          continue;
-        }
-        const key3 = contestKey(it.actor);
-        const act = { actor: it.actor, speed: 0, title: it.action, text: what, target: it.target || "" };
-        const i = acts.findIndex((a) => contestKey(a.actor) === key3);
-        if (i >= 0) acts[i] = { ...act, speed: acts[i].speed || 0 };
-        else acts.push(act);
-      }
-      p.acts = acts;
-      return p;
-    }
-    function continueContestPlan(plan, activeKind) {
-      if (!activeKind || activeKind === "clash") return plan;
-      const p = plan && typeof plan === "object" ? plan : {};
-      if (p.contestEnd || p.combat?.engaged || p.contest?.kind || p.contest?.round === false) return p;
-      p.nothing = false;
-      p.contest = { kind: activeKind, rivals: [], round: true };
-      return p;
-    }
-    function plannedContestKind(plan) {
-      const c = plan?.contest;
-      if (!c?.kind || c.kind === "clash" || c.round === false) return null;
-      return String(c.kind);
-    }
     var fightShown = () => {
       if (!gmSettings().feature_combat) return false;
       const kind = activeContestKind();
@@ -26389,7 +26497,7 @@ ${m.text}`).join("\n"));
       return tiers[tiers.length - 1];
     }
     function queueRollResult(title, tier) {
-      queueHigh(`<roll title="${escAttr(decodeEntities(title))}" tier="${escAttr(tier.name)}">${escAttr(decodeEntities(tier.outcome))}</roll>`);
+      queueHigh(`<roll title="${escAttr2(decodeEntities(title))}" tier="${escAttr2(tier.name)}">${escAttr2(decodeEntities(tier.outcome))}</roll>`);
     }
     function requeueRollResult(title, tier) {
       queueRollResult(title, tier);
@@ -26554,7 +26662,7 @@ ${rendered2}
         "<enemy_presence>",
         ...(d.enemies || []).map(enemyXml),
         "</enemy_presence>",
-        `<player_action>${escAttr(playerAction)}</player_action>`,
+        `<player_action>${escAttr2(playerAction)}</player_action>`,
         "</ally_ai_context>",
         // Router notes for this turn — after the context, read as fresh info.
         ...String(getPreviousPrePassRaw() || "").trim() ? [
@@ -26709,7 +26817,7 @@ ${rendered2}
       const history = recentMessages(MAX_CONTEXT_MESSAGES8).map((m) => `${m.is_user ? playerLabel() : charLabel(m.name)}: ${String(m.mes ?? "")}`);
       const d = stateManager.getData();
       const sheetXml2 = (c) => sheetXml(c, { tag: "actor" });
-      const actionXml = (a) => `<action actor="${escAttr(a.actor)}" speed="${Math.max(0, Math.trunc(Number(a.speed) || 0))}">${escAttr(a.action)}</action>`;
+      const actionXml = (a) => `<action actor="${escAttr2(a.actor)}" speed="${Math.max(0, Math.trunc(Number(a.speed) || 0))}">${escAttr2(a.action)}</action>`;
       const partyNames = new Set(partyActions.map((a) => a.actor.toLowerCase()));
       const enemyNames = new Set(enemyActions.map((a) => a.actor.toLowerCase()));
       const sheets = [
@@ -27098,7 +27206,8 @@ ${lines.join("\n")}
       if (!btn) {
         const send = document.getElementById("gm_tools_anchor");
         if (!send) return;
-        btn = document.createElement("div");
+        btn = document.createElement("button");
+        btn.type = "button";
         btn.id = "gm_quick_battle";
         btn.className = "fa-solid fa-bolt interactable";
         btn.tabIndex = 0;
@@ -27117,6 +27226,8 @@ ${lines.join("\n")}
       const on = show && getQuickBattle();
       btn.style.display = show ? "" : "none";
       btn.classList.toggle("gm_quick_on", on);
+      btn.setAttribute("aria-label", "Quick battle");
+      btn.setAttribute("aria-pressed", String(!!on));
       btn.title = on ? "Quick battle ON: fight rounds show their result cards without a story reply. Click to turn off." : "Quick battle: fight rounds skip the story reply (results only). Click to turn on.";
     }
     function initQuickBattle() {
@@ -27222,7 +27333,7 @@ ${deep}
         captureSnapshot(mesId);
         resource.qty = remaining;
         stateManager.emitChange("transaction");
-        const report = `<transaction resource="${escAttr(resource.name)}" current="${current}" transaction="${remaining - current}" remaining="${remaining}">${escAttr(comparison)}</transaction>`;
+        const report = `<transaction resource="${escAttr2(resource.name)}" current="${current}" transaction="${remaining - current}" remaining="${remaining}">${escAttr2(comparison)}</transaction>`;
         queueHigh(report);
         if (_txLines.mesId !== mesId || Date.now() - _txLines.ts > 12e4) _txLines = { mesId, lines: [], ts: Date.now() };
         _txLines.lines.push(report);
@@ -27487,18 +27598,18 @@ ${deep}
             for (const rel of plan.relevant) {
               if (rel.entry) {
                 if (rel.entry.always_inject || transacted.has(rel.entry.id)) continue;
-                queueLowOnce(`<resource name="${escAttr(rel.entry.name)}" value="${escAttr(rel.entry.qty)}" source="readout"/>`);
+                queueLowOnce(`<resource name="${escAttr2(rel.entry.name)}" value="${escAttr2(rel.entry.qty)}" source="readout"/>`);
               } else if (rel.skill) {
                 if (rel.cooldown > 0) {
                   logDebug(`pre-turn: skill cooldown queued "${rel.character}.${rel.name}" (${rel.cooldown} left)`);
-                  queueLowOnce(`<skill_cooldown character="${escAttr(rel.character)}" skill="${escAttr(rel.name)}" turns="${rel.cooldown}" source="readout"/>`);
+                  queueLowOnce(`<skill_cooldown character="${escAttr2(rel.character)}" skill="${escAttr2(rel.name)}" turns="${rel.cooldown}" source="readout"/>`);
                 } else {
                   logDebug(`pre-turn: skill ready queued "${rel.character}.${rel.name}"`);
-                  queueLowOnce(`<skill_ready character="${escAttr(rel.character)}" skill="${escAttr(rel.name)}" source="readout"/>`);
+                  queueLowOnce(`<skill_ready character="${escAttr2(rel.character)}" skill="${escAttr2(rel.name)}" source="readout"/>`);
                 }
               } else {
                 logDebug(`pre-turn: character stat queued "${rel.character}.${rel.name}" = ${rel.value}`);
-                queueLowOnce(`<character_stat character="${escAttr(rel.character)}" name="${escAttr(rel.name)}" value="${escAttr(rel.value)}" source="readout"/>`);
+                queueLowOnce(`<character_stat character="${escAttr2(rel.character)}" name="${escAttr2(rel.name)}" value="${escAttr2(rel.value)}" source="readout"/>`);
               }
             }
           }
@@ -27531,6 +27642,7 @@ ${deep}
     }
     async function start(host2) {
       const st = bind(host2);
+      restoreInjectionRecord(st.chatMetadata.game_manager.lastInjection);
       const root = $("#gm_host").html(index_default);
       const panel = $("#gm_settings_block");
       const shell = $('<section id="gm_settings_shell" role="dialog" aria-label="Game Manager settings">').hide();
@@ -27581,7 +27693,7 @@ ${deep}
       $("#gm_setting_feat_injection").on("change", injectionSwitch);
       injectionSwitch();
       const power = () => {
-        $("#gm_toggle").toggleClass("gm_on", !!settingsData.enabled);
+        bubbleButton.refresh();
         $("#gm_off_notice").toggle(!settingsData.enabled);
         mainPanel._refreshPowerButton();
       };
@@ -27618,6 +27730,24 @@ ${deep}
         snapshot,
         settings: settings6,
         toggle: () => mainPanel.toggle(),
+        effect,
+        choose,
+        takeQuickActions,
+        finished: (msg, idle) => finished(msg, st.chat, idle),
+        paused: () => !settingsData.enabled,
+        processing(busy) {
+          $("#gm_floating_window").toggleClass("gm_agent_busy", busy);
+          $("#gm_agent_busy").css("display", busy ? "flex" : "none");
+        },
+        adopt(loaded) {
+          st.chatMetadata.game_manager = loaded.game.data.manager || {};
+          st.chat = [];
+          updateContext(loaded.info, loaded.game.data.records);
+          restoreInjectionRecord(st.chatMetadata.game_manager.lastInjection);
+          stateManager.loadForChat();
+          noteChat();
+          restore();
+        },
         async changePersona(personaId) {
           const persona = await st.call("persona", { personaId });
           if (host2.alive()) Object.assign(st, { persona, name1: persona?.name || "Player" });
@@ -27689,6 +27819,7 @@ ${deep}
           }
         },
         destroy() {
+          stopEffects();
           observer2.disconnect();
           clearTimeout(mainPanel._resizeTimer);
           mainPanel._resizeObserver?.disconnect();
@@ -33630,10 +33761,20 @@ body > #gm_spawn_chip {
 }
 #gm_host .menu_button:hover, #gm_off_notice:hover { background: rgb(255 255 255 / .12) }
 #gm_host #gm_off_notice { color: #e2d5ff; border-radius: 0; border-inline: 0 }
-#gm_tools { display: inline-flex; align-items: center; gap: 3px; color: var(--lumiverse-text, #cebdff) }
-#gm_tools > :is(button,div) { cursor: pointer; line-height: 28px; min-width: 26px; text-align: center; font-size: 16px }
-#gm_toggle { padding: 0; background: transparent; border: none; color: inherit; border-radius: 8px; }
-#gm_toggle:hover, #gm_toggle.gm_on { color: var(--lumiverse-accent, #ff635c); background: var(--lumiverse-fill, #313041) }
+#gm_tools { display:inline-flex; gap:2px; align-items:center; margin-left:auto }
+#gm_host #gm_tools button {
+    padding:0; background:transparent; border:0; cursor:pointer; border-radius:6px;
+    width:32px; height:32px; font:900 15px/1 GMIcons; text-align:center; flex:none;
+}
+#gm_host #gm_tools button[aria-pressed=true] { color:#ffab90; background:#ff795420; opacity:1 }
+#gm_host #gm_bubble_btn {
+    appearance:none; padding:0; margin:0; width:46px; height:46px;
+    background:#212331; border:1px solid #625461; color:#ff978b; box-shadow:0 3px 10px #08081260;
+    animation:none;
+}
+#gm_host #gm_bubble_btn:focus-visible { outline:2px solid currentColor; outline-offset:2px }
+#gm_host #gm_bubble_btn.gm_bubble_ghost { opacity:.58 }
+#gm_host:has(#gm_floating_window.gm_panel_in, #gm_floating_window.gm_panel_out, .gm_peek_open, .gm_ask) #gm_bubble_btn { visibility:hidden }
 #gm_settings_shell {
     position: fixed; z-index: 10010; inset: 50% auto auto 50%; transform: translate(-50%, -50%);
     width: min(500px, 97vw); max-height: 91dvh; overflow: auto; overscroll-behavior: contain;
@@ -33891,6 +34032,8 @@ body > #gm_spawn_chip {
     #gm_host:has(:is(#gm_dice_bubble,#gm_combat_bubble):not(.gm_peek_dismissed)) #gm_status_bubble,
     #gm_host:has(:is(#gm_status_bubble,#gm_dice_bubble,#gm_combat_bubble):not(.gm_peek_dismissed)) :is(#gm_hotbar,#gm_hotbar_panel),
     #gm_host:has(#gm_floating_window:not([style*="display: none"])) :is(#gm_hotbar,#gm_hotbar_panel,#gm_dice_bubble,#gm_status_bubble,#gm_combat_bubble:not(:has(.gm_ask))) { visibility:hidden }
+    /* Leave the newest change log reachable above the floating action bar. */
+    body:has(#gm_hotbar:not([style*="display: none"])) .gm_message.gm_latest:has(.gm_msg_log,.gm_result_group) { padding-bottom:42px }
     .gm_message .gm_result_group { min-width:0; max-width:100% }
     .gm_message .gm_result_label {
         padding:6px 8px; color:inherit; background:#ffffff08; border-radius:6px; border:0;
@@ -34023,6 +34166,30 @@ body > #gm_spawn_chip {
     #gm_host #gm_window_header .gm_window_btn { width:32px; min-width:32px }
     #gm_host .gm_stree_tools .gm_small_btn { font-size:11px; padding:4px; min-width:0 }
 }
+
+/* Keep the numbers in a proposal identifiable without hover tooltips. */
+#gm_host .gm_edit_cell { display:flex; flex-direction:column; min-width:0; gap:3px }
+#gm_host .gm_edit_cell > span { font-size:11px; font-weight:500; color:#b9bfce; white-space:normal; line-height:1.3 }
+#gm_host .gm_edit_cell :is(input,select) { width:100%; flex:none; min-width:0 }
+#gm_host .gm_wizard_sheet_row { flex-wrap:wrap; gap:6px }
+#gm_host .gm_wizard_sheet_row > .gm_input { flex:1 1 105px }
+#gm_host .gm_edit_values { flex:1 1 100%; display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:6px; align-items:end }
+#gm_host .gm_wizard_sheet_desc { width:100%; line-height:1.35; resize:vertical; min-height:37px; field-sizing:content; max-height:10em }
+#gm_host .gm_progression_review { display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:10px; align-items:end }
+#gm_host .gm_progression_review > label:first-child { grid-column:1/-1; grid-row:1; display:flex; gap:6px; align-items:center; justify-self:start }
+#gm_host .gm_progression_review > :last-child { grid-column:-2/-1; grid-row:1; justify-self:end }
+@media (max-width:768px),(pointer:coarse) {
+    #gm_host .gm_wizard_body { padding:8px 4px 0; overscroll-behavior:contain; scroll-padding-bottom:60px }
+    #gm_host .gm_wizard_body > * { flex-shrink:0; max-width:100% }
+    #gm_host .gm_wizard_body .gm_entry_main { flex-wrap:wrap; gap:6px }
+    #gm_host .gm_wizard_body .gm_entry_main > .gm_input { flex:1 1 108px; width:100% }
+    #gm_host .gm_progression_review { grid-template-columns:repeat(2,minmax(0,1fr)); padding-inline:0 }
+    #gm_host .gm_wizard_body > .gm_wizard_actions:last-child {
+        position:sticky; z-index:3; bottom:0; padding:8px 0 0; background:#1a1a20; border-top:1px solid var(--gm-line); gap:5px;
+    }
+    #gm_host .gm_wizard_body > .gm_wizard_actions:last-child .menu_button { min-height:36px; padding:5px 7px }
+    #gm_host .gm_wizard_body > .gm_wizard_actions:last-child .gm_accent_btn { background:#983f42; color:white }
+}
 `;
 
 // ui/feedback.js
@@ -34111,7 +34278,6 @@ function setup(ctx) {
   const cleanups = [];
   const preparations = /* @__PURE__ */ new Map();
   const received = /* @__PURE__ */ new Set();
-  const tools = (0, import_jquery.default)('<span id="gm_tools"><button type="button" id="gm_toggle" title="Game Manager" aria-label="Game Manager"><i class="fa-solid fa-dice-d20"></i></button><span id="gm_tools_anchor"></span></span>');
   const root = (0, import_jquery.default)('<div id="gm_host"></div>').appendTo(document.body);
   const notices = (0, import_jquery.default)('<div id="gm_notices"></div>').appendTo(document.body);
   const { notify: toast, clear } = makeToasts(notices[0]);
@@ -34121,8 +34287,6 @@ function setup(ctx) {
   }
   cleanups.push(clear);
   cleanups.push(ctx.dom.addStyle(game_styles_default, { scope: "global" }));
-  const mount = ctx.ui.mount("chat_input_tools_right");
-  mount.append(tools[0]);
   const toggle = ctx.ui.registerInputBarAction({ id: "gm_panel", label: "Game Manager" });
   const configure = ctx.ui.registerInputBarAction({ id: "gm_settings", label: "Game Manager settings" });
   let current, closing = false, switching = Promise.resolve();
@@ -34141,7 +34305,8 @@ function setup(ctx) {
   cleanups.push(modelAction.onClick(models.open));
   function session(chatId) {
     const dirty = /* @__PURE__ */ new Set();
-    let busy = false, preparing;
+    let busy = false, preparing, adopting = false;
+    const processing = /* @__PURE__ */ new Set(), completions = /* @__PURE__ */ new Map();
     let game, timer, saving = Promise.resolve(), actions = Promise.resolve(), active = true;
     const host = {
       chatId,
@@ -34170,7 +34335,7 @@ function setup(ctx) {
         }
       },
       changed(kind) {
-        if (!active || !game) return;
+        if (!active || !game || adopting) return;
         dirty.add(kind);
         clearTimeout(timer);
         if (!busy) timer = setTimeout(() => flush().catch(report), 180);
@@ -34202,6 +34367,62 @@ function setup(ctx) {
         if (!active) return;
         const $ = (...args) => active ? (0, import_jquery.default)(...args) : (0, import_jquery.default)();
         game = await createGame(host, $, toast);
+        controller.announce();
+      },
+      announce() {
+        if (game && active && !closing) ctx.sendToBackend({
+          type: "gameSession",
+          chatId,
+          activeId: activeConnection(),
+          personaId: ctx.state.get("persona.activeId")
+        });
+      },
+      effect(msg) {
+        if (active) game?.effect(msg);
+      },
+      async input(msg) {
+        if (!game || !active) return { skip: true };
+        if (msg.kind === "choice") return game.choose(msg.options, msg.timeout);
+        return controller.run((g) => ({
+          activeId: activeConnection(),
+          personaId: ctx.state.get("persona.activeId"),
+          skip: g.paused(),
+          quickActions: !msg.options?.post && msg.options?.generationType === "normal" ? g.takeQuickActions() : []
+        }));
+      },
+      processing(msg) {
+        if (msg.type === "processing") processing.add(msg.taskId);
+        else processing.delete(msg.taskId);
+        game?.processing(processing.size > 0);
+      },
+      completed(msg) {
+        if (!completions.has(msg.taskId)) {
+          const result = controller.update(msg.version).then(() => {
+            if (active) game?.finished(msg, processing.size === 0);
+          }).catch((error) => {
+            completions.delete(msg.taskId);
+            throw error;
+          });
+          completions.set(msg.taskId, result);
+          if (completions.size > 100) completions.delete(completions.keys().next().value);
+        }
+        return completions.get(msg.taskId);
+      },
+      async update(version) {
+        if (!version || !active || !game) return;
+        return controller.run(async (g) => {
+          if (version <= host.loaded.game.version) return;
+          const loaded = await host.call("load");
+          if (!active || loaded.game.version <= host.loaded.game.version) return;
+          if (dirty.has("save")) throw new Error("Sheet edited during tracking. Reopen the chat to refresh.");
+          host.loaded.game = loaded.game;
+          adopting = true;
+          try {
+            g.adopt(loaded);
+          } finally {
+            adopting = false;
+          }
+        });
       },
       run(fn, preTurnId) {
         const next = actions.then(async () => {
@@ -34227,7 +34448,6 @@ function setup(ctx) {
         clearTimeout(timer);
         game?.destroy();
         active = false;
-        tools.children("#gm_quick_battle, #gm_router_heat").remove();
         return done;
       }
     };
@@ -34237,6 +34457,7 @@ function setup(ctx) {
     if (closing) return;
     clear();
     const old = current;
+    if (old) ctx.sendToBackend({ type: "gameSession", chatId: null });
     for (const turn of preparations.values()) {
       if (turn.owner === old) {
         turn.owner = null;
@@ -34276,13 +34497,37 @@ function setup(ctx) {
   card.find("#gm_spindle_settings").on("click", () => open(true).catch(report));
   ctx.ui.mount("settings_extensions").append(card[0]);
   cleanups.push(() => card.remove());
-  tools.find("#gm_toggle").on("click", () => open(false).catch(report));
   cleanups.push(toggle.onClick(() => open(false).catch(report)), configure.onClick(() => open(true).catch(report)));
   async function handle(msg) {
-    if (msg.ticket) ctx.sendToBackend({ type: "delivered", ticket: msg.ticket });
+    const ack = () => {
+      if (!closing && msg.ticket) ctx.sendToBackend({ type: "delivered", ticket: msg.ticket });
+    };
+    if (msg.type !== "processed") ack();
+    if (msg.type === "effect" || msg.type === "gameInput" || msg.type === "processing" || msg.type === "processed") {
+      const target = current;
+      if (target?.chatId !== msg.chatId) return ack();
+      await switching;
+      if (target !== current) return ack();
+      if (msg.type === "effect") return target.effect(msg);
+      if (msg.type === "gameInput") {
+        let value = { skip: true };
+        try {
+          value = await target.input(msg);
+        } finally {
+          if (!closing) ctx.sendToBackend({ type: "gameInput", token: msg.token, chatId: msg.chatId, value });
+        }
+        return;
+      }
+      target.processing(msg);
+      if (msg.type === "processed") {
+        await target.completed(msg);
+        ack();
+      }
+      return;
+    }
     if (msg.type === "ready") {
-      const ack = !closing && current?.chatId === msg.chatId;
-      ctx.sendToBackend({ turnId: msg.turnId, chatId: msg.chatId, ack });
+      const ack2 = !closing && current?.chatId === msg.chatId;
+      ctx.sendToBackend({ turnId: msg.turnId, chatId: msg.chatId, ack: ack2 });
       return;
     }
     if (msg.type === "prepared") {
@@ -34336,6 +34581,9 @@ function setup(ctx) {
   cleanups.push(ctx.onBackendMessage((msg) => {
     if (msg) handle(msg).catch(report);
   }));
+  cleanups.push(ctx.events.on("CONNECTED", (event) => {
+    if (event?.userId) current?.announce();
+  }));
   cleanups.push(ctx.state.subscribe("chat.active", ({ chatId }) => {
     if (current?.chatId !== chatId) select(chatId);
   }));
@@ -34357,13 +34605,13 @@ function setup(ctx) {
   }
   select(ctx.getActiveChat().chatId);
   return () => {
+    if (current) ctx.sendToBackend({ type: "gameSession", chatId: null });
     closing = true;
     current?.stop().catch(console.warn);
     for (const dispose of cleanups) dispose?.();
     modelAction.destroy();
     toggle.destroy();
     configure.destroy();
-    tools.remove();
     root.remove();
     notices.remove();
     preparations.clear();

@@ -54,3 +54,10 @@ test("compact feedback explains failures and bounds long text", async () => {
     assert.ok(summary("x".repeat(700)).length<=110);
     assert.equal(roundSummary({groups:[{who:"Skye",result:"Success"},{},{}]}),"Skye · Success · +2 more");
 });
+
+test("the floating launcher has no second button beside Send",()=>{
+    const bundle=readFileSync(new URL("../../dist/frontend.js",import.meta.url),"utf8");
+    assert.doesNotMatch(bundle,/chat_input_tools_right|\bgm_toggle\b/);
+    assert.match(bundle,/gm_bubble_btn/);
+    assert.match(bundle,/gm_tools_anchor/);
+});

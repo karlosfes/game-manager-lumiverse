@@ -44,6 +44,7 @@ let _running = false;
 // Direct DOM on purpose — importing mainPanel here would create an import
 // cycle (mainPanel -> postTurn -> agentRunner -> mainPanel).
 function setPanelBusy(on) {
+    if (getContext()?.effect) return getContext().effect("panel","busy",[on]);
     $("#gm_floating_window").toggleClass("gm_agent_busy", !!on);
     $("#gm_agent_busy").css("display", on ? "flex" : "none");
 }
